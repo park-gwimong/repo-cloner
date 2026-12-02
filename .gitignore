@@ -1,4 +1,5 @@
 /repositories.json
+/repositories-*.json
 # Credential files referenced by the examples
 /github.json
 /bitbucket-cloud.json
