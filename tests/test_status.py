@@ -89,6 +89,60 @@ class StatusTests(GitTestCase):
         self.assertIn("AHEAD", self.line(output, "target"))
         self.assertIn("not pushed", output)
 
+    def commit(self, name):
+        (self.target / f"{name}.txt").write_text(name, encoding="utf-8")
+        self.fixture.git(self.target, "add", f"{name}.txt")
+        self.fixture.git(self.target, "commit", "-m", name)
+
+    def commit_on_branch(self, branch):
+        self.fixture.git(self.target, "switch", "-c", branch)
+        self.commit(branch)
+        self.fixture.git(self.target, "switch", "main")
+
+    def test_unpushed_commits_on_other_branches_are_ahead(self):
+        self.commit_on_branch("feature")
+        code, output = self.status()
+        self.assertEqual(code, 1)
+        self.assertTrue(self.line(output, "target").startswith("AHEAD "))
+        self.assertIn("1 unpushed commit(s) on other branches: feature", output)
+
+    def test_new_branch_without_commits_stays_ok(self):
+        self.fixture.git(self.target, "branch", "empty")
+        code, output = self.status()
+        self.assertEqual(code, 0)
+        self.assertTrue(self.line(output, "target").startswith("OK "))
+
+    def test_current_branch_commits_are_not_counted_twice(self):
+        self.commit("local")
+        self.fixture.git(self.target, "branch", "copy")
+        _, output = self.status()
+        self.assertIn("1 local commit(s) not pushed", output)
+        self.assertNotIn("other branches", output)
+
+    def test_behind_with_unpushed_branch_is_ahead(self):
+        self.fixture.push_change("two\n")
+        self.fixture.git(self.target, "fetch")
+        self.commit_on_branch("feature")
+        _, output = self.status()
+        line = self.line(output, "target")
+        self.assertTrue(line.startswith("AHEAD "))
+        self.assertIn("behind", line)
+        self.assertIn("other branches: feature", line)
+
+    def test_many_unpushed_branches_are_summarized(self):
+        for name in ("a1", "a2", "a3", "a4", "a5"):
+            self.commit_on_branch(name)
+        _, output = self.status()
+        self.assertIn("5 unpushed commit(s) on other branches: a1, a2, a3, +2 more", output)
+
+    def test_stash_warns(self):
+        (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        self.fixture.git(self.target, "stash")
+        code, output = self.status()
+        self.assertEqual(code, 1)
+        self.assertTrue(self.line(output, "target").startswith("WARN "))
+        self.assertIn("1 stash entry exists only on this PC", output)
+
     def test_skip_reasons_match_update_checks(self):
         (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
         code, output = self.status()

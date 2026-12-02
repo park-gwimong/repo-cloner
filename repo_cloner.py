@@ -1128,6 +1128,40 @@ def _offer_batch_save(ui, config_path: Path, root: Path, protocol: str,
 _STATUS_STATES = ("ok", "behind", "ahead", "diverged", "missing", "skip", "warn", "partial", "extra", "error")
 
 
+def _count(target: Path, args: list[str]) -> int:
+    value = _single_line(_git_required(target, args, None))
+    if value is None or not value.isdigit():
+        raise ClonerError("Git returned an invalid commit count")
+    return int(value)
+
+
+def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]:
+    """Work that exists only on this PC: unpushed commits on other branches, and stashes.
+
+    Returns (detail notes, whether other branches hold unpushed commits). Commits
+    reachable from HEAD are excluded when exclude_head is set, because the
+    ahead/behind check already reports them.
+    """
+    notes = []
+    exclude = ["--not", "--remotes"] + (["HEAD"] if exclude_head else [])
+    unpushed = _count(target, ["rev-list", "--count", "--branches", *exclude])
+    if unpushed:
+        heads = _git_required(target, ["for-each-ref", "--format=%(refname)", "refs/heads"], None)
+        names = [
+            ref.removeprefix("refs/heads/")
+            for ref in heads.splitlines()
+            if ref and _count(target, ["rev-list", "--count", ref, *exclude])
+        ]
+        shown = ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
+        notes.append(f"{unpushed} unpushed commit(s) on other branches: {shown}")
+    if _git_optional(target, ["rev-parse", "-q", "--verify", "refs/stash"], None,
+                     expected_exit_codes=(1,)) is not None:
+        stashes = _count(target, ["rev-list", "--walk-reflogs", "--count", "refs/stash"])
+        notes.append("1 stash entry exists only on this PC" if stashes == 1
+                     else f"{stashes} stash entries exist only on this PC")
+    return notes, bool(unpushed)
+
+
 def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
     """Read-only local state of one target; uses the same checks as update."""
     if not (target.exists() or target.is_symlink() or _is_reparse_point(target)):
@@ -1156,7 +1190,9 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
                 state, detail = "behind", f"{behind} commit(s) behind; batch will fast-forward"
             else:
                 state, detail = "ok", "up to date"
-        notes = []
+        notes, unpushed = _local_only_work(target, exclude_head=True)
+        if unpushed and state in ("ok", "behind"):
+            state = "ahead"
         if repo.submodules:
             lines = _git_required(target, ["submodule", "status", "--recursive"], None).splitlines()
             if any(line.startswith("-") for line in lines):
