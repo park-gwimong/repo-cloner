@@ -135,6 +135,39 @@ class StatusTests(GitTestCase):
         _, output = self.status()
         self.assertIn("5 unpushed commit(s) on other branches: a1, a2, a3, +2 more", output)
 
+    def test_commits_without_remote_tracking_ref_are_ahead(self):
+        # Cloning an empty remote sets an upstream but creates no tracking ref.
+        empty = self.fixture.root / "empty.git"
+        self.fixture.git(self.fixture.root, "init", "--bare", "-b", "main", str(empty))
+        target = self.team / "fresh"
+        self.fixture.git(self.team, "clone", str(empty), str(target))
+        for key, value in (("user.name", "Fixture User"), ("user.email", "fixture@example.com")):
+            self.fixture.git(target, "config", key, value)
+        (target / "a.txt").write_text("a", encoding="utf-8")
+        self.fixture.git(target, "add", "a.txt")
+        self.fixture.git(target, "commit", "-m", "a")
+        state, detail = app._inspect(app.Repository("fresh", str(empty)), target)
+        self.assertEqual(state, "ahead")
+        self.assertIn("1 unpushed commit(s) on local branches: main", detail)
+
+    def test_ahead_from_other_branch_says_current_branch_is_up_to_date(self):
+        self.commit_on_branch("feature")
+        _, output = self.status()
+        self.assertIn("| current branch up to date; 1 unpushed", self.line(output, "target"))
+
+    def test_unprintable_branch_names_are_escaped(self):
+        self.commit_on_branch("esc\u009bx")
+        # A branch name that is not valid UTF-8; packed-refs avoids file-name limits.
+        oid = self.fixture.git(self.target, "rev-parse", "esc\u009bx").stdout.strip()
+        packed = self.target / ".git" / "packed-refs"
+        lines = packed.read_bytes().splitlines() if packed.exists() else []
+        lines = [line for line in lines if not line.startswith(b"#")]  # drop the "sorted" header
+        packed.write_bytes(b"\n".join([*lines, oid.encode() + b" refs/heads/bad\xffname", b""]))
+        notes, _ = app._local_only_work(self.target, exclude_head=True)
+        text = "; ".join(notes)
+        text.encode("ascii")  # nothing a narrow console codec could fail on
+        self.assertIn("esc?x", text)
+
     def test_stash_warns(self):
         (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
         self.fixture.git(self.target, "stash")
@@ -153,7 +186,7 @@ class StatusTests(GitTestCase):
         line = self.line(output, "target")
         self.assertTrue(line.startswith("SKIP "))
         self.assertIn("local changes", line)
-        self.assertIn("other branches: feature", line)
+        self.assertIn("1 unpushed commit(s) on local branches: feature", line)
         self.assertIn("1 stash entry exists only on this PC", line)
 
     def test_skip_inside_another_repository_reports_nothing_extra(self):

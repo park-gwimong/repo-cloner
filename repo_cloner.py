@@ -1135,6 +1135,14 @@ def _count(target: Path, args: list[str]) -> int:
     return int(value)
 
 
+def _printable(name: str) -> str:
+    """A Git ref name made safe to print on any console: undecodable bytes and control
+    characters become "?", and non-ASCII characters are escaped."""
+    cleaned = "".join(char if char.isprintable() and not 0xDC80 <= ord(char) <= 0xDCFF else "?"
+                      for char in name)
+    return cleaned.encode("ascii", "backslashreplace").decode("ascii")
+
+
 def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]:
     """Work that exists only on this PC: unpushed commits on other branches, and stashes.
 
@@ -1148,12 +1156,13 @@ def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]
     if unpushed:
         heads = _git_required(target, ["for-each-ref", "--format=%(refname)", "refs/heads"], None)
         names = [
-            ref.removeprefix("refs/heads/")
+            _printable(ref.removeprefix("refs/heads/"))
             for ref in heads.splitlines()
             if ref and _count(target, ["rev-list", "--count", ref, *exclude])
         ]
         shown = ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
-        notes.append(f"{unpushed} unpushed commit(s) on other branches: {shown}")
+        where = "other branches" if exclude_head else "local branches"
+        notes.append(f"{unpushed} unpushed commit(s) on {where}: {shown}")
     if _git_optional(target, ["rev-parse", "-q", "--verify", "refs/stash"], None,
                      expected_exit_codes=(1,)) is not None:
         stashes = _count(target, ["rev-list", "--walk-reflogs", "--count", "refs/stash"])
@@ -1209,8 +1218,11 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
                 state, detail = "behind", f"{behind} commit(s) behind; batch will fast-forward"
             else:
                 state, detail = "ok", "up to date"
-        notes, unpushed = _local_only_work(target, exclude_head=True)
+        # Without a tracking ref nothing compares HEAD, so its commits count here too.
+        notes, unpushed = _local_only_work(target, exclude_head=tracking is not None)
         if unpushed and state in ("ok", "behind"):
+            if state == "ok":
+                detail = "current branch up to date" if tracking is not None else detail
             state = "ahead"
         if repo.submodules:
             lines = _git_required(target, ["submodule", "status", "--recursive"], None).splitlines()
