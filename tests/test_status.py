@@ -143,6 +143,38 @@ class StatusTests(GitTestCase):
         self.assertTrue(self.line(output, "target").startswith("WARN "))
         self.assertIn("1 stash entry exists only on this PC", output)
 
+    def test_skip_also_reports_stash_and_other_branches(self):
+        self.commit_on_branch("feature")
+        (self.target / "file.txt").write_text("stashed\n", encoding="utf-8")
+        self.fixture.git(self.target, "stash")
+        (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        code, output = self.status()
+        self.assertEqual(code, 1)
+        line = self.line(output, "target")
+        self.assertTrue(line.startswith("SKIP "))
+        self.assertIn("local changes", line)
+        self.assertIn("other branches: feature", line)
+        self.assertIn("1 stash entry exists only on this PC", line)
+
+    def test_skip_inside_another_repository_reports_nothing_extra(self):
+        # The source folder is itself a repository with local-only work;
+        # an empty configured folder inside it must not report that work.
+        self.fixture.git(self.team, "init", "-b", "main")
+        for key, value in (("user.name", "Fixture User"), ("user.email", "fixture@example.com")):
+            self.fixture.git(self.team, "config", key, value)
+        (self.team / "outer.txt").write_text("outer", encoding="utf-8")
+        self.fixture.git(self.team, "add", "outer.txt")
+        self.fixture.git(self.team, "commit", "-m", "outer")
+        self.fixture.git(self.team, "switch", "-c", "outer-feature")
+        (self.team / "outer.txt").write_text("feature", encoding="utf-8")
+        self.fixture.git(self.team, "commit", "-am", "feature")
+        (self.team / "target2").mkdir()
+        _, output = self.status(names=("target", "target2"))
+        line = self.line(output, "target2")
+        self.assertTrue(line.startswith("SKIP "))
+        self.assertNotIn("other branches", line)
+        self.assertNotIn("stash", line)
+
     def test_skip_reasons_match_update_checks(self):
         (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
         code, output = self.status()

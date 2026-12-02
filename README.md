@@ -229,17 +229,19 @@ python repo_cloner.py --status --config batch.json
 | --- | --- |
 | `OK` | 최신 상태 (마지막 fetch 기준) |
 | `BEHIND` | 원격보다 뒤처짐. batch가 fast-forward |
-| `AHEAD` | **push하지 않은 로컬 커밋** 있음. PC를 옮기기 전에 push 필요 |
+| `AHEAD` | **push하지 않은 로컬 커밋** 있음(현재 브랜치 또는 다른 로컬 브랜치). PC를 옮기기 전에 push 필요 |
 | `DIVERGED` | 로컬과 원격이 갈라짐. batch는 건너뜀 |
 | `MISSING` | 아직 clone하지 않음. batch가 clone |
 | `SKIP` | 로컬 변경·URL 불일치·detached HEAD 등. batch가 건너뛰는 사유와 같음 |
-| `WARN` | 서브모듈 미초기화, Git LFS를 쓰는데 git-lfs 미설치 등 |
+| `WARN` | stash가 있음(이 PC에만 있음), 서브모듈 미초기화, Git LFS를 쓰는데 git-lfs 미설치 등 |
 | `EXTRA` | 설정에 없는 Git 저장소, 또는 저장 경로 최상위에 있는데 어떤 source도 쓰지 않는 폴더 |
 | `PARTIAL` | 실패한 clone이 남긴 `.clone-*` 임시 폴더 |
 | `ERROR` | Git 검사 실패 |
 
 `--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
 모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
+다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
+`SKIP` 저장소에도 다른 브랜치의 push 안 한 커밋과 stash가 있으면 사유 뒤에 함께 표시합니다.
 EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 중 어떤 source도 쓰지 않으면서 Git 저장소가 있는 폴더(두 단계 안)를 표시합니다.
 저장소가 없는 일반 폴더와 `.`으로 시작하는 폴더는 표시하지 않습니다. name 필터로 제외한 저장소가 source 폴더에 있으면 EXTRA로 표시됩니다.
 목록 조회가 실패한 source가 있으면 최상위 검사는 건너뜁니다(어떤 폴더가 설정에 속하는지 확실하지 않기 때문입니다).

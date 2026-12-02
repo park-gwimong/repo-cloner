@@ -70,6 +70,8 @@ Admin이나 Write를 선택해도 Read가 자동으로 포함되지 않습니다
 | --- | --- |
 | `BEHIND` | batch를 실행하면 fast-forward됨 |
 | `AHEAD` | 해당 저장소에서 `git push`. PC를 옮기기 전에 처리 |
+| `AHEAD (... unpushed commit(s) on other branches: ...)` | 표시된 브랜치를 `git push -u origin <브랜치>`로 올리거나, 필요 없으면 `git branch -D <브랜치>`로 삭제 |
+| `WARN (... stash ... only on this PC)` | `git stash list`로 확인 후 `git stash pop`으로 적용해 커밋하거나 `git stash drop`으로 삭제. stash는 push되지 않음 |
 | `DIVERGED` | 해당 저장소에서 직접 rebase 또는 merge 후 push. 이 도구는 자동으로 합치지 않음 |
 | `MISSING` | batch를 실행하면 clone됨 |
 | `SKIP (working tree or index has local changes)` | 변경을 커밋·stash하거나 되돌림 |

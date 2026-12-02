@@ -1162,6 +1162,19 @@ def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]
     return notes, bool(unpushed)
 
 
+def _is_worktree_root(target: Path) -> bool:
+    """True when target is the root of its own Git worktree, not a folder inside another one."""
+    if not _present(target / ".git"):
+        return False
+    try:
+        top = _single_line(_git_required(target, ["rev-parse", "--show-toplevel"], None))
+    except ClonerError:
+        return False
+    return top is not None and (
+        _normalize_path(os.path.realpath(top)) == _normalize_path(os.path.realpath(target))
+    )
+
+
 def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
     """Read-only local state of one target; uses the same checks as update."""
     if not (target.exists() or target.is_symlink() or _is_reparse_point(target)):
@@ -1173,7 +1186,13 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
     try:
         snapshot = _snapshot(target, repo.url, None)
     except _SkipUpdate as exc:
-        return "skip", f"{exc}; batch will skip it"
+        detail = f"{exc}; batch will skip it"
+        if _is_worktree_root(target):
+            try:
+                detail = "; ".join([detail, *_local_only_work(target, exclude_head=False)[0]])
+            except ClonerError:
+                pass  # The extra report is best effort; the SKIP reason stands.
+        return "skip", detail
     except ClonerError as exc:
         return "error", str(exc)
     try:
