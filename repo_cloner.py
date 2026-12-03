@@ -1154,11 +1154,13 @@ def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]
     exclude = ["--not", "--remotes"] + (["HEAD"] if exclude_head else [])
     unpushed = _count(target, ["rev-list", "--count", "--branches", *exclude])
     if unpushed:
-        heads = _git_required(target, ["for-each-ref", "--format=%(refname)", "refs/heads"], None)
+        # Count by commit id, not by name: a ref name that is not valid UTF-8 cannot be passed
+        # back to Git as an argument on Windows, where arguments are Unicode.
+        heads = _git_required(target, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], None)
         names = [
             _printable(ref.removeprefix("refs/heads/"))
-            for ref in heads.splitlines()
-            if ref and _count(target, ["rev-list", "--count", ref, *exclude])
+            for oid, _, ref in (line.partition(" ") for line in heads.splitlines())
+            if ref and _count(target, ["rev-list", "--count", oid, *exclude])
         ]
         shown = ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
         where = "other branches" if exclude_head else "local branches"
