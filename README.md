@@ -253,6 +253,45 @@ EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 �
 `All repositories ...`로 저장하면 `include` 없이 프로젝트·계정 전체를 조회합니다. 직접 Git URL은 프로젝트 목록이 없으므로 TUI에서 입력한 URL 전체를 기록합니다.
 batch 파일 기본 이름은 Git 제외 대상입니다. 공유용 저장소에 올릴 때도 인증 파일은 올리지 마세요.
 
+### dotfiles와 함께 쓰기
+
+새 PC의 개발 환경을 dotfiles 저장소(chezmoi 등)로 맞추고 있다면, repo-cloner를 그 마지막 단계로 쓸 수 있습니다.
+dotfiles에는 **토큰 없는** batch 설정만 두고, 실행할 때만 토큰을 넣은 임시 파일을 만들어 넘기는 방식입니다.
+
+1. dotfiles의 설치 단계에서 repo-cloner를 설치합니다.
+
+   ```bash
+   python -m pip install "git+https://github.com/park-gwimong/repo-cloner.git"
+   ```
+
+2. 토큰을 뺀 batch 설정을 dotfiles에 둡니다. TUI의 `Save batch file` → `All repositories in these projects/accounts`로 저장한 파일에서
+   `projects`·`include`·`exclude`를 옮기면 됩니다. 기존 폴더 구조를 유지하려면 `layout`을 맞춥니다.
+   - Bitbucket 프로젝트를 TUI와 같은 `<저장 경로>/<프로젝트 표시 이름>/<저장소>`로 받으려면 `"layout": "project"`
+   - GitHub 개인 계정을 계정명이 아닌 원하는 폴더 이름 아래에 받으려면 기본 layout에 source `name`을 그 폴더 이름으로
+3. 실행 스크립트가 토큰을 구해 임시 batch 파일을 만들고, repo-cloner를 실행한 뒤 **성공·실패와 관계없이** 그 파일을 지웁니다.
+   GitHub는 `gh auth token`의 값을 쓰면 토큰을 따로 보관하지 않아도 됩니다.
+
+   ```python
+   import json, os, shutil, subprocess, sys, tempfile
+
+   token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+   batch = {"destination": os.path.expanduser("~/Documents/Git"), "protocol": "ssh",
+            "sources": [{"name": "my-account", "provider": "github-user", "token": token}]}
+   folder = tempfile.mkdtemp()
+   try:
+       config = os.path.join(folder, "batch.json")
+       with os.fdopen(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+           json.dump(batch, handle)
+       code = subprocess.run([sys.executable, "-m", "repo_cloner", "--batch", "--config", config]).returncode
+   finally:
+       shutil.rmtree(folder, ignore_errors=True)
+   sys.exit(code)
+   ```
+
+4. 이미 쓰던 PC에 처음 적용할 때는 같은 설정으로 `--status`를 먼저 돌려, 기존 저장소가 `OK`로 인식되는지 확인하세요.
+   폴더 이름이 원격의 프로젝트·저장소 이름과 다르면 `MISSING`(새로 clone)과 `EXTRA`(기존 폴더)로 나뉘어 중복이 생깁니다.
+   이때는 기존 폴더 이름을 원격 이름에 맞추면 그대로 갱신 대상이 됩니다.
+
 ## Batch 모드
 
 batch는 JSON에 지정한 저장소를 **확인 입력 없이 순서대로 clone/update**합니다.

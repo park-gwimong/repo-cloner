@@ -76,6 +76,7 @@ Admin이나 Write를 선택해도 Read가 자동으로 포함되지 않습니다
 | `MISSING` | batch를 실행하면 clone됨 |
 | `SKIP (working tree or index has local changes)` | 변경을 커밋·stash하거나 되돌림 |
 | `SKIP (remote URL does not exactly match ...)` | `git remote -v`로 URL 확인. SSH/HTTPS 형식이나 끝의 `.git` 차이도 다른 주소로 봄. batch의 `protocol`과 맞추거나 `git remote set-url` |
+| Bitbucket Cloud 저장소가 모두 `SKIP (remote URL does not exactly match ...)` | Bitbucket이 SSH clone 주소의 호스트를 `ssh.bitbucket.org`로 바꿨습니다. 예전에 받은 `git@bitbucket.org:...` 저장소는 `git remote set-url origin git@ssh.bitbucket.org:<workspace>/<repo>.git`으로 바꾸세요. 처음 접속하면 호스트 키 확인이 필요합니다(공식 키: `https://bitbucket.org/site/ssh`) |
 | `SKIP (HEAD is detached or unborn)` / `SKIP (missing or ambiguous upstream ...)` | 원격 추적 브랜치로 `git switch`하거나 `git branch --set-upstream-to` |
 | `WARN (submodules not initialized ...)` | batch를 실행하거나 `git submodule update --init --recursive` |
 | `WARN (uses Git LFS but git-lfs is not installed ...)` | git-lfs 설치 후 `git lfs install`, 해당 저장소에서 `git lfs pull` |

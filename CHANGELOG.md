@@ -5,6 +5,11 @@
 
 ## Unreleased
 
+### 문서
+
+- README에 dotfiles와 함께 쓰는 방법(토큰 없는 batch 설정, 실행 시 임시 파일로 토큰 전달, 기존 PC 적용 전 `--status` 확인) 추가.
+- 문제 해결에 Bitbucket SSH 호스트가 `ssh.bitbucket.org`로 바뀌어 기존 clone이 SKIP되는 경우 추가.
+
 ### 변경
 
 - `--status`가 다른 로컬 브랜치에만 있는 push 안 한 커밋을 `AHEAD`로, stash를 `WARN`으로 표시. 지금까지는 이런 저장소가 `OK`로 표시됨. `SKIP` 저장소에도 같은 정보를 덧붙임.
