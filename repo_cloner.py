@@ -1240,20 +1240,38 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
     return state, detail
 
 
-def _count_repositories(folder: Path, depth: int) -> int:
-    """Count Git worktrees under folder, looking at most depth levels down."""
+def _find_repositories(folder: Path, depth: int) -> list[Path]:
+    """Git worktrees under folder, looking at most depth levels down."""
     if depth <= 0:
-        return 0
-    total = 0
+        return []
+    found = []
     try:
-        children = list(folder.iterdir())
+        children = sorted(folder.iterdir())
     except OSError:
-        return 0
+        return []
     for child in children:
         if child.name.startswith(".") or not child.is_dir() or child.is_symlink():
             continue
-        total += 1 if _present(child / ".git") else _count_repositories(child, depth - 1)
-    return total
+        found.extend([child] if _present(child / ".git") else _find_repositories(child, depth - 1))
+    return found
+
+
+def _unconfigured_work(target: Path) -> list[str]:
+    """Work in a repository outside the configuration that exists only on this PC.
+
+    Such a repository has no configured remote to compare with, so everything that
+    is not on one of its own remotes counts. Best effort: an unreadable repository
+    reports nothing rather than failing the whole status run.
+    """
+    try:
+        if not _is_worktree_root(target):
+            return []
+        notes = []
+        if _git_required(target, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None):
+            notes.append("uncommitted changes")
+        return notes + _local_only_work(target, exclude_head=False)[0]
+    except ClonerError:
+        return []
 
 
 def _report_top_level(root: Path, top_folders: set[str], counts: dict) -> None:
@@ -1266,16 +1284,22 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict) -> None:
         if (child.name.startswith(".") or not child.is_dir() or child.is_symlink()
                 or child.name.casefold() in top_folders):
             continue
+        inner = []
         if _present(child / ".git"):
-            detail = "Git repository not in this configuration"
+            detail = "; ".join(["Git repository not in this configuration", *_unconfigured_work(child)])
         else:
             # Old layouts nest repositories one or two levels down.
-            found = _count_repositories(child, 2)
+            found = _find_repositories(child, 2)
             if not found:
                 continue
-            detail = f"folder not used by this configuration ({found} Git repositories inside)"
+            inner = [(repo, notes) for repo in found if (notes := _unconfigured_work(repo))]
+            local = f"; {len(inner)} with local-only work" if inner else ""
+            detail = f"folder not used by this configuration ({len(found)} Git repositories inside{local})"
         counts["extra"] += 1
         print(f"{'EXTRA':<8} {child.name} | {detail} | {child}", flush=True)
+        for repo, notes in inner:
+            name = "/".join(repo.relative_to(root).parts)
+            print(f"{'':<8} {name} | {'; '.join(notes)} | {repo}", flush=True)
 
 
 def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
@@ -1304,7 +1328,8 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
             if child.name.startswith(".clone-"):
                 state, detail = "partial", "temporary folder left by a failed clone; inspect and delete it"
             elif _present(child / ".git"):
-                state, detail = "extra", "Git repository not in this configuration"
+                state = "extra"
+                detail = "; ".join(["Git repository not in this configuration", *_unconfigured_work(child)])
             else:
                 continue
             counts[state] += 1

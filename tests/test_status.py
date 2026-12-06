@@ -257,6 +257,50 @@ class StatusTests(GitTestCase):
             self.assertNotIn(quiet, output)
         self.assertIn("extra=2", output)
 
+    def commit_in(self, repo, name="note.txt"):
+        for key, value in (("user.name", "Fixture User"), ("user.email", "fixture@example.com")):
+            self.fixture.git(repo, "config", key, value)
+        (repo / name).write_text("work\n", encoding="utf-8")
+        self.fixture.git(repo, "add", name)
+        self.fixture.git(repo, "commit", "-m", "local work")
+
+    def test_extra_repositories_report_work_that_exists_only_here(self):
+        # A repository outside the configuration is the one most likely to exist on no other PC.
+        stray = self.team / "stray"
+        self.fixture.git(self.team, "init", str(stray))
+        self.commit_in(stray)
+        (stray / "draft.txt").write_text("not committed\n", encoding="utf-8")
+        empty = self.team / "empty-extra"
+        self.fixture.git(self.team, "init", str(empty))
+        loose = self.dest / "loose-repo"
+        self.fixture.git(self.dest, "init", str(loose))
+        self.commit_in(loose)
+        code, output = self.status_with([self.team_source()])
+        self.assertEqual(code, 1)
+        line = self.line(output, "stray")
+        self.assertIn("Git repository not in this configuration; uncommitted changes; "
+                      "1 unpushed commit(s) on local branches:", line)
+        self.assertTrue(self.line(output, "empty-extra").rstrip().endswith(
+            f"Git repository not in this configuration | {empty}"))
+        self.assertIn("EXTRA    loose-repo | Git repository not in this configuration; "
+                      "1 unpushed commit(s) on local branches:", output)
+
+    def test_unconfigured_folder_lists_inner_repositories_with_local_only_work(self):
+        old = self.dest / "old-layout"
+        (old / "company").mkdir(parents=True)
+        api, web = old / "company" / "api", old / "web"
+        self.fixture.git(self.dest, "init", str(api))
+        self.fixture.git(self.dest, "init", str(web))
+        (api / "draft.txt").write_text("not committed\n", encoding="utf-8")
+        code, output = self.status_with([self.team_source()])
+        self.assertEqual(code, 1)
+        self.assertIn("EXTRA    old-layout | folder not used by this configuration "
+                      "(2 Git repositories inside; 1 with local-only work)", output)
+        self.assertIn(f"         old-layout/company/api | uncommitted changes | {api}", output)
+        self.assertNotIn("old-layout/web |", output)
+        # The folder is still one entry in the summary.
+        self.assertIn("extra=1", output)
+
     def test_top_level_check_is_skipped_when_a_listing_fails(self):
         self.fixture.git(self.dest, "init", str(self.dest / "unknown"))
         real = app.repositories
