@@ -36,7 +36,8 @@ run은 같은 실행 엔진을 세 모드에서 재사용합니다. `--status`�
 TUI는 UI 선택 함수를 전달하며 batch는 선택 단계를 생략합니다.
 
 API 목록 조회는 동기적으로 수행하고 저장소도 순차 처리합니다.
-batch/-i의 진행률 heartbeat는 출력이 터미널일 때만 경과 시간을 출력하며 clone을 병렬 실행하지 않습니다.
+batch/-i의 진행률 heartbeat는 출력이 터미널일 때만 경과 시간을 출력합니다. `jobs`가 2 이상이면 `_run_parallel`이 스레드 풀에서
+저장소별로 같은 `clone` 함수를 실행하며, 작업마다 ContextVar 컨텍스트를 복사해 건너뛴 사유와 비대화형 설정을 전달합니다.
 TUI에서는 ContextVar로 실행 범위에만 Git 실행 어댑터를 연결합니다. Git stdout/stderr는 별도 reader 스레드가 수집하고,
 메인 스레드는 진행 화면과 취소 키를 처리합니다. Git 내부 검사에 필요한 stdout은 원래 형식으로 실행 엔진에 반환합니다.
 TUI와 터미널 없이 실행한 batch(표준 입력이 터미널이 아님)의 Git 프로세스에는 stdin 비활성화, GIT_TERMINAL_PROMPT=0, GCM_INTERACTIVE=never를 적용합니다.

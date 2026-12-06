@@ -7,6 +7,7 @@
 
 ### 추가
 
+- `jobs`(최상위, 1~16): batch와 `-i`에서 저장소를 여러 개 동시에 처리. 기본값 1은 지금과 같은 순차 처리. 2 이상이면 Git·SSH가 입력을 묻지 않음.
 - `allowUntracked`(최상위·source): untracked 파일만 있는 저장소도 갱신. 기본값은 지금처럼 건너뜀. 갱신이 untracked 파일을 덮어쓰게 되면 건너뜀. `--status`는 `WARN`으로 표시.
 - `github-user` source의 `affiliation`: 협업자로 참여한 저장소(`collaborator`)와 소속 조직 저장소(`organization_member`)도 조회. 기본값은 `owner`.
 
