@@ -43,14 +43,15 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | 필드 | 형식 | 설명 |
 | --- | --- | --- |
 | `name` | 필수 문자열 | 저장 폴더 이름. source 간 대소문자를 무시하고 고유해야 함 |
-| `provider` | 필수 문자열 | github, github-user, bitbucket-cloud, bitbucket-server, git |
+| `provider` | 필수 문자열 | github, github-user, gitlab, bitbucket-cloud, bitbucket-server, git |
+| `destination` | 선택 문자열 | 이 source의 저장소를 직접 담을 폴더. 최상위 destination과 source 이름 폴더 대신 사용 ([아래](#source별-저장-경로-destination)) |
 | `include` | 문자열 배열 / `[]` | 저장소 이름 glob. 빈 목록이면 전체 후보 |
 | `exclude` | 문자열 배열 / `[]` | 저장소 이름 glob. include보다 우선 |
 | `credentials` | 선택 문자열 | 이 source만 쓸 인증 파일 경로. 최상위 credentials보다 우선 |
 | `submodules` | 선택 `true`/`false` | 이 source의 서브모듈 초기화 여부. 최상위 값보다 우선 |
 | `allowUntracked` | 선택 `true`/`false` | 이 source의 untracked 허용 여부. 최상위 값보다 우선 |
-| `skipArchived` | 선택 `true`/`false` / `false` | GitHub 전용. 보관(archived)된 저장소 제외 |
-| `skipForks` | 선택 `true`/`false` / `false` | GitHub 전용. fork한 저장소 제외 |
+| `skipArchived` | 선택 `true`/`false` / `false` | GitHub·GitLab 전용. 보관(archived)된 저장소 제외 |
+| `skipForks` | 선택 `true`/`false` / `false` | GitHub·GitLab 전용. fork한 저장소 제외 |
 | `token` | 선택 문자열 | 실제 API 토큰. 환경변수 이름이 아님 |
 | `username` | 선택 문자열 | token과 함께 있으면 Basic 인증. token 없이 단독 사용 불가 |
 
@@ -79,6 +80,19 @@ batch 파일에 토큰을 넣지 않으려면 TUI와 같은 형식(username·tok
 - 한 source에 `credentials`와 `token`/`username`을 함께 쓰면 오류입니다. `git` provider는 인증 파일을 읽지 않습니다.
 - 파일이 없거나 username·token 외의 필드가 있으면 시작 단계에서 중단합니다. 오류 메시지에 인증 값은 표시하지 않습니다.
 
+### 표준 입력으로 인증 값 전달
+
+`"credentials": "-"`는 파일 대신 **표준 입력**에서 같은 형식의 JSON(`{"token": "..."}` 또는 username·token)을 한 번 읽습니다.
+다른 스크립트가 토큰을 파일에 쓰지 않고 넘길 때 사용합니다. 최상위와 source 어디에 쓰든 같은 입력을 공유합니다.
+
+```bash
+printf '{"token": "%s"}' "$(gh auth token)" | python repo_cloner.py --batch --config batch.json
+```
+
+- 표준 입력이 터미널이면 오류로 끝납니다. `-i`와 TUI는 표준 입력으로 답을 받으므로 함께 쓸 수 없습니다.
+- 표준 입력을 쓰는 실행은 터미널 없이 실행한 batch로 취급되어 Git·SSH가 입력을 묻지 않습니다([batch 가이드](BATCH.md#자동화와-로그)).
+- 환경변수와 명령 실행으로 토큰을 읽는 방식은 지원하지 않습니다.
+
 TUI 확인 화면 다음에 `Save batch file`을 선택하면 이 형식의 batch 파일을 자동으로 만듭니다.
 저장 범위는 둘 중 하나를 고릅니다.
 
@@ -95,6 +109,7 @@ include 이름의 `*`, `?`, `[`는 glob이 아닌 문자로 처리되도록 `[*]
 | --- | --- | --- |
 | `github` | `organization` | `apiUrl` 기본 https://api.github.com. GitHub Enterprise API URL 지정 가능 |
 | `github-user` | `token` | 토큰 사용자가 소유한 저장소. `apiUrl`은 GitHub와 동일. organization 지정 불가. `affiliation`으로 협업·조직 저장소 포함 가능 |
+| `gitlab` | `group` | 그룹 전체 경로(`team` 또는 `team/sub`). `baseUrl` 기본 https://gitlab.com, 자체 서버는 HTTPS 주소 지정. `includeSubgroups`(기본 `false`)로 하위 그룹 포함. `token`은 선택(공개 그룹) |
 | `bitbucket-cloud` | `workspace`, `project` 또는 `projects` | workspace 식별자와 정확한 프로젝트 키 |
 | `bitbucket-server` | `baseUrl`, `project` 또는 `projects` | HTTPS 서버 주소. context path 포함 가능 |
 | `git` | `repositories` | 비어 있지 않은 name·url 객체 배열 |
@@ -109,9 +124,34 @@ batch와 `-i`에서 `github-user` source에 `"affiliation": ["owner", "collabora
 값은 `owner`(본인 소유), `collaborator`(협업자로 초대받은 저장소), `organization_member`(소속 조직의 저장소) 중에서 고릅니다. 생략하면 `owner`입니다.
 소유자가 달라도 모두 같은 source 폴더에 저장하므로 이름이 같은 저장소가 둘이면 뒤의 것은 `Duplicate repository destination`으로 실패합니다. `exclude`로 빼거나 source를 나누세요.
 소유자가 여럿이면 `layout: "project"`는 쓸 수 없습니다(폴더 하나로 정할 수 없음).
+`gitlab`은 batch와 `-i`에서만 쓸 수 있으며(TUI 선택 화면 없음) 그룹의 프로젝트를 조회합니다. 토큰에는 `read_api` scope가 필요합니다.
+저장소 폴더 이름은 프로젝트 경로(path)이며, `includeSubgroups`로 받은 하위 그룹 저장소도 같은 source 폴더에 저장하므로 이름이 겹치면 뒤의 것은 실패합니다.
+`layout: "project"`에서는 그룹 경로의 마지막 부분이 폴더 이름입니다. 개인 네임스페이스의 프로젝트는 `git` provider로 URL을 직접 지정하세요.
 GitHub Projects 보드는 지원하지 않습니다. TUI는 `/user`로 계정명을 확인해 폴더 이름으로 사용하고,
 batch는 다른 provider처럼 source.name을 폴더 이름으로 사용합니다.
 개인 batch 예제는 [batch.github-user.json](../examples/batch.github-user.json)을 참고하세요.
+
+## source별 저장 경로 (`destination`)
+
+source에 `"destination"`을 지정하면 그 source의 저장소를 `<최상위 destination>/<source 이름>` 대신 **그 폴더 바로 아래**에 받습니다.
+한 설정 파일로 서로 다른 위치(예: 개인·회사 폴더)를 함께 관리할 때 사용합니다. 상대 경로는 설정 파일 위치 기준이고 `~`를 쓸 수 있습니다.
+
+```json
+{
+  "destination": "~/Git",
+  "sources": [
+    {"name": "me", "provider": "github-user"},
+    {"name": "work", "provider": "gitlab", "group": "platform", "destination": "~/Work/platform"}
+  ]
+}
+```
+
+- 위 예에서 개인 저장소는 `~/Git/me/<저장소>`, 회사 저장소는 `~/Work/platform/<저장소>`입니다.
+- `projects` 목록은 `<source destination>/<프로젝트 키>/<저장소>`입니다. `layout: "project"`의 폴더 규칙은 이 source에 적용하지 않습니다.
+- CLI `--destination`은 최상위 destination만 바꿉니다. source에 지정한 경로는 그대로입니다.
+- 두 source가 같은 폴더를 가리키고 저장소 이름이 겹치면 뒤의 것은 `Duplicate repository destination`으로 실패합니다.
+- 실제 실행은 source destination마다 잠금 파일을 둡니다. `--status`의 최상위 EXTRA 검사는 최상위 destination만 대상으로 합니다.
+- TUI에서는 쓸 수 없습니다.
 
 ## untracked 파일이 있는 저장소 갱신 (`allowUntracked`)
 

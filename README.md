@@ -29,7 +29,7 @@ Python 3.10 이상과 Git이 필요하며 런타임 외부 라이브러리는 �
 
 ## 주요 기능
 
-- GitHub 개인 계정·Organization, Bitbucket Cloud, Bitbucket Server / Data Center 및 직접 Git URL 지원
+- GitHub 개인 계정·Organization, GitLab 그룹(batch·`-i`), Bitbucket Cloud, Bitbucket Server / Data Center 및 직접 Git URL 지원
 - 키보드 TUI의 workspace → 프로젝트 → 저장소 선택과 저장 경로 편집
 - 여러 source·프로젝트를 처리하는 batch 및 include/exclude 이름 필터, GitHub archived·fork 제외
 - TUI 선택을 토큰 없는 batch 파일로 저장해 다른 PC에서 같은 구성 재현
@@ -269,6 +269,7 @@ batch 파일 기본 이름은 Git 제외 대상입니다. 공유용 저장소에
 
 새 PC의 개발 환경을 dotfiles 저장소(chezmoi 등)로 맞추고 있다면, repo-cloner를 그 마지막 단계로 쓸 수 있습니다.
 dotfiles에는 **토큰 없는** batch 설정만 두고, 실행할 때만 토큰을 넣은 임시 파일을 만들어 넘기는 방식입니다.
+임시 파일 없이 넘기려면 batch 설정에 `"credentials": "-"`를 쓰고 `{"token": "..."}` JSON을 표준 입력으로 보냅니다([설정](docs/CONFIGURATION.md#표준-입력으로-인증-값-전달)).
 
 1. dotfiles의 설치 단계에서 repo-cloner를 설치합니다.
 
@@ -344,6 +345,7 @@ API provider를 사용하면 해당 source에 workspace·조직·프로젝트 �
 | TUI 직접 URL | `<destination>/<입력한 프로젝트명>/<저장소>` |
 | Batch 단일 project / GitHub / 직접 URL | `<destination>/<source.name>/<저장소>` |
 | Batch projects 목록 | `<destination>/<source.name>/<프로젝트 키>/<저장소>` |
+| Batch·`-i` source에 `"destination"` 지정 | `<source.destination>/<저장소>` (projects 목록은 `<source.destination>/<프로젝트 키>/<저장소>`) |
 | Batch·`-i` + `"layout": "project"` | TUI와 동일 (프로젝트 표시 이름, 조직명, 계정명, 직접 URL은 source.name) |
 
 여러 PC에서 TUI와 batch를 섞어 쓴다면 batch 설정 최상위에 `"layout": "project"`를 지정하세요.
@@ -364,7 +366,7 @@ batch는 앱의 입력을 생략하지만 Git/SSH 인증 프롬프트까지 없�
 ## 인증
 
 - Bitbucket Cloud: `username`은 토큰을 발급한 계정 이메일, `token`은 Bitbucket API 토큰입니다. 둘을 Basic 인증에 사용합니다.
-- GitHub, Bitbucket Server / Data Center: `token`을 Bearer 인증에 사용하며 `username`은 전송하지 않습니다.
+- GitHub, GitLab, Bitbucket Server / Data Center: `token`을 Bearer 인증에 사용하며 `username`은 전송하지 않습니다.
 - 직접 Git URL: 목록 조회 API 인증을 사용하지 않습니다.
 - Bearer 인증만 필요하면 `username`을 생략할 수 있습니다. 익명 조회나 직접 URL만 사용하면 `{}`도 허용합니다. 항목을 지정한 경우 빈 문자열은 허용하지 않습니다.
 

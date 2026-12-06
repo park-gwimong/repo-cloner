@@ -13,6 +13,7 @@ batch 파일을 복사한 폴더에 인증 파일도 만드세요. 인증 파일
 | [batch.git.json](batch.git.json) | batch / -i | API 없이 직접 Git URL 목록 사용 |
 | [batch.github.json](batch.github.json) | batch / -i | GitHub 조직. archived·fork 제외와 이름 필터. 인증: repositories.json |
 | [batch.github-user.json](batch.github-user.json) | batch / -i | 토큰 소유자의 개인 저장소. name을 원하는 계정 폴더명으로 수정. 인증: repositories.json |
+| [batch.gitlab.json](batch.gitlab.json) | batch / -i | GitLab(자체 서버 포함) 그룹. baseUrl과 group 수정. 인증: repositories.json |
 | [batch.bitbucket-cloud.json](batch.bitbucket-cloud.json) | batch / -i | Cloud workspace의 여러 프로젝트. 인증: repositories.json |
 | [batch.bitbucket-server.json](batch.bitbucket-server.json) | batch / -i | Server / Data Center 단일 프로젝트. 인증: repositories.json |
 | [batch.all-providers.json](batch.all-providers.json) | batch / -i | 전체 필드 참고. 서비스별 인증 파일(github.json, bitbucket-cloud.json, bitbucket-server.json) 사용. 필요한 source만 남길 것 |
