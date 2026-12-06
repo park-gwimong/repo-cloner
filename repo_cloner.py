@@ -52,7 +52,7 @@ def _run_git_process(command, **kwargs):
         from repo_cloner_progress import noninteractive_environment
 
         kwargs.setdefault("stdin", subprocess.DEVNULL)
-        kwargs["env"] = noninteractive_environment(kwargs.get("cwd"), ssh_commands)
+        kwargs["env"] = noninteractive_environment(kwargs.get("cwd"), ssh_commands, keepalive=True)
     return subprocess.run(command, **kwargs)
 
 

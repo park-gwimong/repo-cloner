@@ -239,6 +239,8 @@ Git이 입력을 기다리는 대신 실패하게 합니다. 해당 저장소는
 - Git 프로세스의 표준 입력을 닫고 `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`를 적용합니다.
 - 기존 SSH 실행 파일과 옵션은 유지하면서 OpenSSH에는 `BatchMode=yes`·`StrictHostKeyChecking=yes`, PuTTY/plink 계열에는 `-batch`를 더합니다.
   처음 접속하는 호스트는 자동으로 신뢰하지 않으므로 호스트 키를 미리 `known_hosts`에 등록해 두세요.
+- OpenSSH에는 `ConnectTimeout=30`, `ServerAliveInterval=15`, `ServerAliveCountMax=4`도 더합니다. 연결이 안 되거나 응답이 약 1분간 끊긴 호스트에서
+  멈춰 있지 않고 실패합니다. 전송이 진행 중이면 시간이 오래 걸려도 끊지 않습니다. HTTPS 원격에는 시간 제한을 두지 않습니다.
 - 자식 프로세스 환경에만 적용하며 전역 Git/SSH 설정은 바꾸지 않습니다. TUI 실행과 같은 정책입니다.
 
 터미널에서 직접 실행하면(출력만 파일로 보내는 경우 포함) 지금까지처럼 Git이 암호를 물을 수 있습니다.

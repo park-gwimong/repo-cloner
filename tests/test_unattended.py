@@ -49,6 +49,9 @@ class UnattendedBatchTests(GitTestCase):
         self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
         self.assertEqual(kwargs["env"]["GCM_INTERACTIVE"], "never")
         self.assertIn("BatchMode=yes", kwargs["env"]["GIT_SSH_COMMAND"])
+        # A host that stops answering must end the run, not hang it.
+        self.assertIn("ConnectTimeout=30", kwargs["env"]["GIT_SSH_COMMAND"])
+        self.assertIn("ServerAliveInterval=15", kwargs["env"]["GIT_SSH_COMMAND"])
         self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
         # Git draws its progress meter with carriage returns; keep it out of logs.
         self.assertNotIn("--progress", command)

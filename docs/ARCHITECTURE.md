@@ -41,7 +41,7 @@ TUI에서는 ContextVar로 실행 범위에만 Git 실행 어댑터를 연결합
 메인 스레드는 진행 화면과 취소 키를 처리합니다. Git 내부 검사에 필요한 stdout은 원래 형식으로 실행 엔진에 반환합니다.
 TUI와 터미널 없이 실행한 batch(표준 입력이 터미널이 아님)의 Git 프로세스에는 stdin 비활성화, GIT_TERMINAL_PROMPT=0, GCM_INTERACTIVE=never를 적용합니다.
 기존 SSH 실행 파일과 옵션을 유지하면서 OpenSSH에는 BatchMode=yes·StrictHostKeyChecking=yes,
-PuTTY/plink 계열에는 -batch를 적용합니다. 사용자 정의 SSH 래퍼는 이 옵션을 지원해야 합니다.
+PuTTY/plink 계열에는 -batch를 적용합니다. 터미널 없이 실행한 batch에는 응답 없는 호스트에서 멈추지 않도록 OpenSSH ConnectTimeout·ServerAlive 옵션도 더합니다. 사용자 정의 SSH 래퍼는 이 옵션을 지원해야 합니다.
 설정은 자식 프로세스 환경에만 적용하며 전역 Git/SSH 설정을 변경하지 않습니다.
 Git 명령의 안전 조건과 원격 식별 정책은 [SAFETY.md](SAFETY.md)를 참고하세요.
 

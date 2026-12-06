@@ -17,11 +17,13 @@ import time
 from repo_cloner_tui import clipped
 
 
-def noninteractive_environment(cwd, ssh_commands):
+def noninteractive_environment(cwd, ssh_commands, keepalive=False):
     """Environment for a Git process that must never wait for a prompt.
 
     ssh_commands caches the SSH command per working directory. Used by the TUI
-    and by batch runs that have no terminal to answer a prompt.
+    and by batch runs that have no terminal to answer a prompt. keepalive also
+    makes OpenSSH give up on a host that stops answering, so an unattended run
+    cannot hang on a dead connection; a transfer that is still moving is unaffected.
     """
     env = os.environ.copy()
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
@@ -43,7 +45,10 @@ def noninteractive_environment(cwd, ssh_commands):
             parts = re.match(r'''^(\s*(?:"[^"]+"|'[^']+'|\S+))(.*)$''', command, re.DOTALL)
             if not parts:
                 raise OSError("Empty SSH command")
-            command = parts[1] + " -o BatchMode=yes -o StrictHostKeyChecking=yes" + parts[2]
+            policy = " -o BatchMode=yes -o StrictHostKeyChecking=yes"
+            if keepalive:
+                policy += " -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+            command = parts[1] + policy + parts[2]
         ssh_commands[key] = command
     env["GIT_SSH_COMMAND"] = ssh_commands[key]
     return env
