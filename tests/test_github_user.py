@@ -25,6 +25,21 @@ class GitHubUserTests(unittest.TestCase):
             self.assertEqual(url.path, "/user/repos")
             self.assertEqual(parse_qs(url.query), {"affiliation": ["owner"], "per_page": ["100"], "page": [str(page)]})
 
+    def test_affiliation_adds_collaborator_and_organization_repositories(self):
+        source = dict(self.source, affiliation=["owner", "collaborator"])
+        with patch.object(app.Api, "get", return_value=[]) as get:
+            list(app.repositories(source, "ssh"))
+        self.assertEqual(parse_qs(urlsplit(get.call_args.args[0]).query)["affiliation"], ["owner,collaborator"])
+
+    def test_invalid_affiliation_is_rejected_before_any_request(self):
+        for value in ("owner", [], ["owner", "owner"], ["everyone"], [1]):
+            with self.subTest(value=value), patch.object(app.Api, "get") as get, \
+                    self.assertRaises(app.ClonerError):
+                list(app.repositories(dict(self.source, affiliation=value), "ssh"))
+            get.assert_not_called()
+        with self.assertRaises(app.ClonerError):
+            app._affiliation({"provider": "github", "organization": "org", "affiliation": ["owner"]})
+
     def test_https_enterprise_and_bearer_auth(self):
         source = dict(self.source, username="ignored", apiUrl="https://github.example.com/api/v3")
         with patch.object(app.Api, "get", autospec=True, return_value=[

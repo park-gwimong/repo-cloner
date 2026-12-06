@@ -106,6 +106,31 @@ class UnattendedBatchTests(GitTestCase):
         self.assertIn("FAIL  team/other | Clone failed (CalledProcessError)", tail)
 
 
+    def run_config(self, **settings):
+        config = self.fixture.root / "batch.json"
+        source = {"name": "team", "provider": "git",
+                  "repositories": [{"name": "target", "url": str(self.fixture.remote)}],
+                  **settings.pop("source", {})}
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [source], **settings}),
+                          encoding="utf-8")
+        return self.run_quiet(app.run, config)
+
+    def test_allow_untracked_is_read_from_the_configuration(self):
+        self.batch(tty=False)
+        (self.team / "target" / "notes.txt").write_text("local\n", encoding="utf-8")
+        self.fixture.push_change("remote\n")
+        code, output = self.run_config()
+        self.assertIn("skipped=1", output)
+        code, output = self.run_config(allowUntracked=True, source={"allowUntracked": False})
+        self.assertIn("skipped=1", output)
+        code, output = self.run_config(source={"allowUntracked": True})
+        self.assertEqual(code, 0, output)
+        self.assertIn("updated=1", output)
+        self.assertTrue((self.team / "target" / "notes.txt").exists())
+        for bad in ({"allowUntracked": "yes"}, {"source": {"allowUntracked": 1}}):
+            with self.assertRaises(app.ClonerError):
+                self.run_config(**bad)
+
     def test_a_second_run_on_the_same_destination_is_refused(self):
         with app._run_lock(self.dest):
             with self.assertRaises(app.ClonerError) as raised:

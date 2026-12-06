@@ -425,6 +425,16 @@ class StatusTests(GitTestCase):
                 app.main()
             self.assertEqual(raised.exception.code, 2)
 
+    def test_allow_untracked_repository_is_a_warning_not_a_skip(self):
+        (self.target / "notes.txt").write_text("local\n", encoding="utf-8")
+        _, output = self.status()
+        self.assertTrue(self.line(output, "target").startswith("SKIP "))
+        code, output = self.status(allowUntracked=True)
+        self.assertEqual(code, 1)
+        line = self.line(output, "target")
+        self.assertTrue(line.startswith("WARN "))
+        self.assertIn("untracked files exist only on this PC", line)
+
     def test_cli_status_mode(self):
         with patch("sys.argv", ["repo-cloner", "--status", "--config", "batch.json"]), \
                 patch("repo_cloner_tui.TerminalUI") as ui, \

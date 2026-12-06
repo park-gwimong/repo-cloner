@@ -5,6 +5,19 @@
 
 ## Unreleased
 
+### 추가
+
+- `allowUntracked`(최상위·source): untracked 파일만 있는 저장소도 갱신. 기본값은 지금처럼 건너뜀. 갱신이 untracked 파일을 덮어쓰게 되면 건너뜀. `--status`는 `WARN`으로 표시.
+- `github-user` source의 `affiliation`: 협업자로 참여한 저장소(`collaborator`)와 소속 조직 저장소(`organization_member`)도 조회. 기본값은 `owner`.
+
+### 변경
+
+- 원격 URL 불일치 SKIP 사유에 이 clone이 쓰는 주소를 함께 표시(`this clone uses <URL>`).
+
+### 문서
+
+- 안전 정책 문서의 `--dry-run`·동시 실행 설명을 0.5.0 동작에 맞게 수정.
+
 ## [0.5.0] - 2026-12-06
 
 ### 문서

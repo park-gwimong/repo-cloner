@@ -33,6 +33,7 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | `destination` | 문자열 / `./clones` | 설정 파일 기준 저장 루트. CLI --destination이 우선 |
 | `protocol` | `ssh` 또는 `https` / `ssh` | API provider의 clone URL 형식 |
 | `submodules` | `true` / `false` / `false` | 서브모듈 초기화 기본값. source별 `submodules`가 우선 |
+| `allowUntracked` | `true` / `false` / `false` | untracked 파일만 있는 저장소도 갱신. source별 값이 우선 ([아래](#untracked-파일이-있는-저장소-갱신-allowuntracked)) |
 | `layout` | `source` 또는 `project` / `source` | 저장 폴더 규칙. `project`는 TUI와 같은 경로 ([batch 가이드](BATCH.md#tui와-같은-경로-쓰기-layout-project)) |
 | `sources` | 비어 있지 않은 객체 배열 / 필수 | 순서대로 실행할 연결 및 대상 |
 
@@ -46,6 +47,7 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | `exclude` | 문자열 배열 / `[]` | 저장소 이름 glob. include보다 우선 |
 | `credentials` | 선택 문자열 | 이 source만 쓸 인증 파일 경로. 최상위 credentials보다 우선 |
 | `submodules` | 선택 `true`/`false` | 이 source의 서브모듈 초기화 여부. 최상위 값보다 우선 |
+| `allowUntracked` | 선택 `true`/`false` | 이 source의 untracked 허용 여부. 최상위 값보다 우선 |
 | `skipArchived` | 선택 `true`/`false` / `false` | GitHub 전용. 보관(archived)된 저장소 제외 |
 | `skipForks` | 선택 `true`/`false` / `false` | GitHub 전용. fork한 저장소 제외 |
 | `token` | 선택 문자열 | 실제 API 토큰. 환경변수 이름이 아님 |
@@ -91,7 +93,7 @@ include 이름의 `*`, `?`, `[`는 glob이 아닌 문자로 처리되도록 `[*]
 | provider | 필수 항목 | 선택 항목 / 범위 |
 | --- | --- | --- |
 | `github` | `organization` | `apiUrl` 기본 https://api.github.com. GitHub Enterprise API URL 지정 가능 |
-| `github-user` | `token` | 토큰 사용자가 소유한 저장소. `apiUrl`은 GitHub와 동일. organization 지정 불가 |
+| `github-user` | `token` | 토큰 사용자가 소유한 저장소. `apiUrl`은 GitHub와 동일. organization 지정 불가. `affiliation`으로 협업·조직 저장소 포함 가능 |
 | `bitbucket-cloud` | `workspace`, `project` 또는 `projects` | workspace 식별자와 정확한 프로젝트 키 |
 | `bitbucket-server` | `baseUrl`, `project` 또는 `projects` | HTTPS 서버 주소. context path 포함 가능 |
 | `git` | `repositories` | 비어 있지 않은 name·url 객체 배열 |
@@ -101,10 +103,22 @@ batch는 프로젝트 키를 미리 지정해야 합니다. `projects`는 Bitbuc
 키 목록의 빈 값·중복은 오류입니다. 단일 project와 projects 목록은 저장 경로가 다릅니다.
 
 `github`는 조직 저장소, `github-user`는 인증된 사용자 본인 소유 저장소를 조회합니다.
-개인 모드는 공개·비공개 여부와 관계없이 토큰으로 조회 가능한 항목만 표시하며 조직·다른 소유자의 협업 저장소는 제외합니다.
+개인 모드는 공개·비공개 여부와 관계없이 토큰으로 조회 가능한 항목만 표시하며 기본으로는 조직·다른 소유자의 협업 저장소를 제외합니다.
+batch와 `-i`에서 `github-user` source에 `"affiliation": ["owner", "collaborator"]`처럼 지정하면 범위를 넓힙니다.
+값은 `owner`(본인 소유), `collaborator`(협업자로 초대받은 저장소), `organization_member`(소속 조직의 저장소) 중에서 고릅니다. 생략하면 `owner`입니다.
+소유자가 달라도 모두 같은 source 폴더에 저장하므로 이름이 같은 저장소가 둘이면 뒤의 것은 `Duplicate repository destination`으로 실패합니다. `exclude`로 빼거나 source를 나누세요.
+소유자가 여럿이면 `layout: "project"`는 쓸 수 없습니다(폴더 하나로 정할 수 없음).
 GitHub Projects 보드는 지원하지 않습니다. TUI는 `/user`로 계정명을 확인해 폴더 이름으로 사용하고,
 batch는 다른 provider처럼 source.name을 폴더 이름으로 사용합니다.
 개인 batch 예제는 [batch.github-user.json](../examples/batch.github-user.json)을 참고하세요.
+
+## untracked 파일이 있는 저장소 갱신 (`allowUntracked`)
+
+기본값에서는 untracked 파일이 하나라도 있으면 그 저장소를 건너뜁니다. `"allowUntracked": true`이면 untracked 파일은 무시하고
+나머지 안전 조건(수정·staged 파일 없음, URL 일치, fast-forward만)을 그대로 검사해 갱신합니다. untracked 파일은 건드리지 않습니다.
+원격의 새 커밋이 같은 경로에 파일을 추가하면 Git이 덮어쓰기를 거부하므로 그 저장소는 아무것도 바꾸지 않고
+`SKIP (Git refused the fast-forward; an untracked file is probably in the way)`로 끝납니다.
+`.gitignore`에 있는 파일은 원래부터 검사 대상이 아닙니다. `--status`는 이런 저장소를 `WARN (untracked files exist only on this PC)`로 표시합니다.
 
 ## 서브모듈과 Git LFS
 
