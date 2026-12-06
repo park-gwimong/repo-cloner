@@ -1,0 +1,15 @@
+{
+  "credentials": "./repositories.json",
+  "destination": "./clones",
+  "protocol": "ssh",
+  "sources": [
+    {
+      "name": "platform",
+      "provider": "gitlab",
+      "baseUrl": "https://gitlab.example.com",
+      "group": "YOUR_GROUP",
+      "includeSubgroups": false,
+      "skipArchived": true
+    }
+  ]
+}

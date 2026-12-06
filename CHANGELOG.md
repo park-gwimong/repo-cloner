@@ -7,6 +7,9 @@
 
 ### 추가
 
+- `gitlab` provider(batch·`-i`): GitLab 그룹의 프로젝트를 조회. 자체 서버는 `baseUrl`, 하위 그룹은 `includeSubgroups`. `skipArchived`·`skipForks` 지원.
+- source별 `destination`: 그 source의 저장소를 지정한 폴더 바로 아래에 저장.
+- `"credentials": "-"`: 인증 JSON을 표준 입력에서 읽음. 토큰을 파일에 쓰지 않고 넘길 수 있음.
 - `jobs`(최상위, 1~16): batch와 `-i`에서 저장소를 여러 개 동시에 처리. 기본값 1은 지금과 같은 순차 처리. 2 이상이면 Git·SSH가 입력을 묻지 않음.
 - `allowUntracked`(최상위·source): untracked 파일만 있는 저장소도 갱신. 기본값은 지금처럼 건너뜀. 갱신이 untracked 파일을 덮어쓰게 되면 건너뜀. `--status`는 `WARN`으로 표시.
 - `github-user` source의 `affiliation`: 협업자로 참여한 저장소(`collaborator`)와 소속 조직 저장소(`organization_member`)도 조회. 기본값은 `owner`.

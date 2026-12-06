@@ -6,7 +6,7 @@ __version__ = "0.5.0"
 
 import argparse
 import base64
-from contextlib import contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace as _replace
@@ -920,6 +920,24 @@ def repositories(source: dict, protocol: str) -> Iterator[Repository]:
             if len(items) < 100:
                 break
             page += 1
+    elif provider == "gitlab":
+        api = Api(source.get("baseUrl", "https://gitlab.com"), source)
+        group = quote(required(source, "group").strip("/"), safe="")
+        subgroups = "true" if _flag(source, "includeSubgroups") else "false"
+        page = 1
+        while True:
+            items = api.get(f"{api.base}/api/v4/groups/{group}/projects?include_subgroups={subgroups}"
+                            f"&with_shared=false&order_by=id&sort=asc&per_page=100&page={page}")
+            if not isinstance(items, list):
+                raise ClonerError("Invalid GitLab project list response")
+            for item in items:
+                yield Repository(item["path"], item["ssh_url_to_repo" if protocol == "ssh" else "http_url_to_repo"],
+                                 _namespace(item, "namespace", "name"),
+                                 archived=item.get("archived") is True,
+                                 fork=isinstance(item.get("forked_from_project"), dict))
+            if len(items) < 100:
+                break
+            page += 1
     elif provider == "bitbucket-cloud":
         api = Api("https://api.bitbucket.org/2.0", source)
         workspace = quote(required(source, "workspace"), safe="")
@@ -1040,10 +1058,29 @@ def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
 
 
 _CREDENTIAL_KEYS = frozenset({"username", "token"})
+_STDIN_CREDENTIALS = "-"
 
 
 def _load_credentials(reference: str, base_dir: Path, cache: dict) -> dict:
-    """Read a username/token JSON file; relative paths use the batch file folder."""
+    """Read a username/token JSON file; relative paths use the batch file folder.
+
+    "-" reads the same JSON from standard input, so a wrapper can hand over a token
+    without writing it to a file.
+    """
+    if reference == _STDIN_CREDENTIALS:
+        if reference not in cache:
+            if _is_terminal(sys.stdin):
+                raise ClonerError('credentials "-" reads JSON from standard input; pipe it in')
+            try:
+                data = json.loads(sys.stdin.read().lstrip("\ufeff"))
+            except (OSError, AttributeError) as exc:
+                raise ClonerError(f"Cannot read credentials from standard input ({type(exc).__name__})") from None
+            except ValueError:
+                raise ClonerError("Credentials on standard input are not valid JSON") from None
+            if not isinstance(data, dict) or set(data) - _CREDENTIAL_KEYS:
+                raise ClonerError("Credentials on standard input must contain only username and token")
+            cache[reference] = data
+        return cache[reference]
     path = Path(reference).expanduser()
     if not path.is_absolute():
         path = base_dir / path
@@ -1528,8 +1565,8 @@ def _github_flags(source: dict) -> list[tuple[str, str]]:
             continue
         if not isinstance(source[key], bool):
             raise ClonerError(f"{key} must be true or false")
-        if source.get("provider") not in {"github", "github-user"}:
-            raise ClonerError(f"{key} is only supported for GitHub sources")
+        if source.get("provider") not in {"github", "github-user", "gitlab"}:
+            raise ClonerError(f"{key} is only supported for GitHub and GitLab sources")
         if source[key]:
             enabled.append((key, flag))
     return enabled
@@ -1556,6 +1593,17 @@ def _flag(config: dict, key: str, default: bool = False) -> bool:
     if not isinstance(value, bool):
         raise ClonerError(f"{key} must be true or false")
     return value
+
+
+def _source_destination(source: dict, base_dir: Path) -> Path | None:
+    """Folder that holds this source's repositories instead of <destination>/<source name>."""
+    if "destination" not in source:
+        return None
+    value = source["destination"]
+    if not isinstance(value, str) or not value.strip():
+        raise ClonerError("source destination must be a nonempty path string")
+    path = Path(value).expanduser()
+    return Path(os.path.abspath(path if path.is_absolute() else base_dir / path))
 
 
 def _patterns(source: dict, key: str) -> list[str]:
@@ -1605,6 +1653,8 @@ def _project_folder(source: dict, repos: list[Repository]) -> str:
     provider = source["provider"]
     if provider == "github":
         value = required(source, "organization")
+    elif provider == "gitlab":
+        value = required(source, "group").strip("/").rpartition("/")[2]
     elif provider in {"github-user", "bitbucket-cloud", "bitbucket-server"}:
         names = {repo.namespace for repo in repos if repo.namespace}
         if len(names) > 1:
@@ -1873,6 +1923,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         _flag(source, "submodules", default_submodules)
         _flag(source, "allowUntracked", default_untracked)
         _affiliation(source)
+        if _source_destination(source, base_dir) is not None and ui is not None:
+            raise ClonerError("source destination is only supported in batch and -i")
         resolved_sources.append(source)
         name = folder_name(required(source, "name"))
         if name.casefold() in names:
@@ -1897,6 +1949,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         raise ClonerError("Git was not found in PATH. Install Git first.")
     counts = dict.fromkeys(("cloned", "updated", "unchanged", "skipped", "planned", "failed"), 0)
     print(f"Destination: {root}", flush=True)
+    if interactive and _STDIN_CREDENTIALS in credential_cache:
+        raise ClonerError('credentials "-" uses standard input, which -i and TUI need for your answers')
     if interactive:
         expanded, counts["failed"] = _interactive_sources(sources, select, project_folders=ui is not None)
     tasks = []
@@ -1904,6 +1958,7 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
     targets = set()
     project_folders: dict[str, int] = {}
     top_folders: set[str] = set()  # destination subfolders used by sources, for --status
+    lock_roots = set()  # folders a real run writes into
     for index, (source, parts) in enumerate(expanded, 1):
         label = "/".join(parts)
         print(f"[{index}/{len(expanded)} {label}] Fetching repositories...", flush=True)
@@ -1923,8 +1978,19 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
             print(f"[{label}] Listing failed: {exc}", file=sys.stderr, flush=True)
             counts["failed"] += 1
             continue
-        parent = root.joinpath(*parts)
-        top_folders.add(parts[0].casefold())
+        own = _source_destination(source, base_dir)
+        if own is None:
+            parent = root.joinpath(*parts)
+            top_folders.add(parts[0].casefold())
+            lock_roots.add(root)
+        else:
+            # The source names its own folder; only project keys of a "projects" list nest below it.
+            parent = own.joinpath(*parts[1:]) if not project_layout else own
+            lock_roots.add(own)
+            try:
+                top_folders.add(own.relative_to(root).parts[0].casefold())
+            except (ValueError, IndexError):
+                pass  # Outside the main destination (or the destination itself): nothing to mark there.
         print(f"[{label}] Found {len(repos)} repositories", flush=True)
         include = _patterns(source, "include")
         exclude = _patterns(source, "exclude")
@@ -1996,7 +2062,10 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
             return 1 if counts["failed"] else 0
     if dry_run or not tasks:
         return _execute(tasks, counts, dry_run, interactive, progress_ui)
-    with _run_lock(root):
+    with ExitStack() as locks:
+        # Always in the same order, so two runs cannot each hold what the other waits for.
+        for folder in sorted(lock_roots, key=_normalize_path):
+            locks.enter_context(_run_lock(folder))
         return _execute(tasks, counts, dry_run, interactive, progress_ui, jobs)
 
 
