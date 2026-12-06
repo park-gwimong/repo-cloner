@@ -120,6 +120,8 @@ class Repository:
     namespace: str | None = field(default=None, compare=False)
     # Initialize submodules on clone and after a safe update ("submodules": true).
     submodules: bool = field(default=False, compare=False)
+    # Update even when untracked files exist ("allowUntracked": true).
+    untracked: bool = field(default=False, compare=False)
     # GitHub repository flags used by skipArchived / skipForks.
     archived: bool = field(default=False, compare=False)
     fork: bool = field(default=False, compare=False)
@@ -523,11 +525,13 @@ def _read_upstream(target: Path, branch_ref: str, expected_url: str, hooks_path:
     if raw_identity is None or effective_identity is None:
         raise _SkipUpdate("remote URL is not safely identifiable")
     if raw_identity != expected_identity or effective_identity != expected_identity:
-        raise _SkipUpdate("remote URL does not exactly match the configured repository")
+        # An identifiable URL has no password, query or HTTPS user, so it is safe to show.
+        raise _SkipUpdate(f"remote URL does not exactly match the configured repository (this clone uses {raw_urls[0]})")
     return _Upstream(remote, source_ref, tracking_ref, raw_urls[0], effective_url)
 
 
-def _snapshot(target: Path, expected_url: str, hooks_path: Path) -> _UpdateSnapshot:
+def _snapshot(target: Path, expected_url: str, hooks_path: Path,
+              allow_untracked: bool = False) -> _UpdateSnapshot:
     target_abs = Path(os.path.abspath(os.fspath(target)))
     marker = target_abs / ".git"
     if not _present(marker):
@@ -558,7 +562,8 @@ def _snapshot(target: Path, expected_url: str, hooks_path: Path) -> _UpdateSnaps
     _progress_marker_paths(target_abs, hooks_path)
     status = _git_required(
         target_abs,
-        ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"],
+        ["status", "--porcelain=v1", "-z", f"--untracked-files={'no' if allow_untracked else 'all'}",
+         "--ignore-submodules=none"],
         hooks_path,
     )
     if status:
@@ -675,7 +680,7 @@ def _update_existing(repo: Repository, target: Path) -> str:
     cleanup_error: BaseException | None = None
     try:
         try:
-            initial = _snapshot(target, repo.url, hooks_path)
+            initial = _snapshot(target, repo.url, hooks_path, repo.untracked)
             old_tracking_oid = _direct_ref_oid(target, initial.upstream.tracking_ref, hooks_path)
             _git(
                 target,
@@ -692,14 +697,14 @@ def _update_existing(repo: Repository, target: Path) -> str:
                 hooks_path,
             )
             fetched_oid = _fetched_commit(target, hooks_path)
-            after_fetch = _snapshot(target, repo.url, hooks_path)
+            after_fetch = _snapshot(target, repo.url, hooks_path, repo.untracked)
             _assert_same(initial, after_fetch)
             if _fetched_commit(target, hooks_path) != fetched_oid:
                 raise _SkipUpdate("FETCH_HEAD changed after fetch")
             _publish_tracking(
                 target, initial.upstream.tracking_ref, old_tracking_oid, fetched_oid, hooks_path,
             )
-            _assert_same(initial, _snapshot(target, repo.url, hooks_path))
+            _assert_same(initial, _snapshot(target, repo.url, hooks_path, repo.untracked))
             left, right = _ref_counts(target, initial.head_oid, fetched_oid, hooks_path)
             if left:
                 result = "skipped"
@@ -708,24 +713,33 @@ def _update_existing(repo: Repository, target: Path) -> str:
                 result = "unchanged"
                 message = f"OK    {target} (already up to date)"
             else:
-                before_merge = _snapshot(target, repo.url, hooks_path)
+                before_merge = _snapshot(target, repo.url, hooks_path, repo.untracked)
                 _assert_same(initial, before_merge)
                 if _direct_ref_oid(target, initial.upstream.tracking_ref, hooks_path) != fetched_oid:
                     raise _SkipUpdate("tracking ref changed before fast-forward")
                 if _fetched_commit(target, hooks_path) != fetched_oid:
                     raise _SkipUpdate("FETCH_HEAD changed before fast-forward")
-                _git(
-                    target,
-                    [
-                        "merge",
-                        "--ff-only",
-                        "--no-autostash",
-                        "--no-overwrite-ignore",
-                        fetched_oid,
-                    ],
-                    hooks_path,
-                    extra_config=("-c", "submodule.recurse=false"),
-                )
+                try:
+                    _git(
+                        target,
+                        [
+                            "merge",
+                            "--ff-only",
+                            "--no-autostash",
+                            "--no-overwrite-ignore",
+                            fetched_oid,
+                        ],
+                        hooks_path,
+                        extra_config=("-c", "submodule.recurse=false"),
+                    )
+                except ClonerError:
+                    # Git refuses, before changing anything, to write over an untracked file.
+                    if not repo.untracked or _oid(target, "HEAD", hooks_path) != initial.head_oid:
+                        raise
+                    _assert_same(initial, _snapshot(target, repo.url, hooks_path, repo.untracked))
+                    raise _SkipUpdate(
+                        "Git refused the fast-forward; an untracked file is probably in the way"
+                    ) from None
                 final_branch = _single_line(
                     _git_optional(
                         target,
@@ -886,7 +900,7 @@ def repositories(source: dict, protocol: str) -> Iterator[Repository]:
             if "organization" in source:
                 raise ClonerError("github-user does not accept organization; use provider github for organizations")
             api = Api(source.get("apiUrl", "https://api.github.com"), {"token": required(source, "token")})
-            endpoint = f"{api.base}/user/repos?affiliation=owner"
+            endpoint = f"{api.base}/user/repos?affiliation={_affiliation(source)}"
         else:
             api = Api(source.get("apiUrl", "https://api.github.com"), source)
             org = quote(required(source, "organization"), safe="")
@@ -958,7 +972,7 @@ def _update_blocker(repo: Repository, target: Path) -> tuple[bool, str | None]:
     if not shutil.which("git"):
         return False, None
     try:
-        snapshot = _snapshot(target, repo.url, None)
+        snapshot = _snapshot(target, repo.url, None, repo.untracked)
         tracking = _oid(target, snapshot.upstream.tracking_ref, None, optional=True)
         if tracking is not None and _ref_counts(target, snapshot.head_oid, tracking, None)[0]:
             return True, "local branch is ahead of or diverged from upstream (as of the last fetch)"
@@ -1256,7 +1270,7 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
     if _remote_identity(repo.url) is None:
         return "skip", "configured remote URL is not safely identifiable"
     try:
-        snapshot = _snapshot(target, repo.url, None)
+        snapshot = _snapshot(target, repo.url, None, repo.untracked)
     except _SkipUpdate as exc:
         detail = f"{exc}; batch will skip it"
         if _is_worktree_root(target):
@@ -1287,6 +1301,11 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
             if state == "ok":
                 detail = "current branch up to date" if tracking is not None else detail
             state = "ahead"
+        if repo.untracked and _git_required(
+                target, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"],
+                None):
+            # allowUntracked lets batch update around them; they still exist nowhere else.
+            notes.append("untracked files exist only on this PC")
         if repo.submodules:
             lines = _git_required(target, ["submodule", "status", "--recursive"], None).splitlines()
             if any(line.startswith("-") for line in lines):
@@ -1316,7 +1335,7 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
     except (OSError, ClonerError) as exc:
         return failed.format(type(exc).__name__)
     try:
-        initial = _snapshot(target, repo.url, hooks_path)
+        initial = _snapshot(target, repo.url, hooks_path, repo.untracked)
         old_tracking_oid = _direct_ref_oid(target, initial.upstream.tracking_ref, hooks_path)
         _git(
             target,
@@ -1325,7 +1344,7 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
             hooks_path,
         )
         fetched_oid = _fetched_commit(target, hooks_path)
-        _assert_same(initial, _snapshot(target, repo.url, hooks_path))
+        _assert_same(initial, _snapshot(target, repo.url, hooks_path, repo.untracked))
         _publish_tracking(target, initial.upstream.tracking_ref, old_tracking_oid, fetched_oid, hooks_path)
     except _SkipUpdate:
         return None
@@ -1509,6 +1528,29 @@ def _github_flags(source: dict) -> list[tuple[str, str]]:
         if source[key]:
             enabled.append((key, flag))
     return enabled
+
+
+_AFFILIATIONS = ("owner", "collaborator", "organization_member")
+
+
+def _affiliation(source: dict) -> str:
+    """Validate github-user "affiliation" and return the API query value (default: owner)."""
+    if "affiliation" not in source:
+        return "owner"
+    if source.get("provider") != "github-user":
+        raise ClonerError("affiliation is only supported for provider github-user")
+    value = source["affiliation"]
+    if (not isinstance(value, list) or not value or len(set(map(str, value))) != len(value)
+            or any(item not in _AFFILIATIONS for item in value)):
+        raise ClonerError("affiliation must be a nonempty list of owner, collaborator, organization_member")
+    return ",".join(value)
+
+
+def _flag(config: dict, key: str, default: bool = False) -> bool:
+    value = config.get(key, default)
+    if not isinstance(value, bool):
+        raise ClonerError(f"{key} must be true or false")
+    return value
 
 
 def _patterns(source: dict, key: str) -> list[str]:
@@ -1802,9 +1844,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         raise ClonerError("layout must be source or project")
     # TUI chooses its own project folders, so layout only applies to batch and -i.
     project_layout = layout == "project" and ui is None
-    default_submodules = config.get("submodules", False)
-    if not isinstance(default_submodules, bool):
-        raise ClonerError("submodules must be true or false")
+    default_submodules = _flag(config, "submodules")
+    default_untracked = _flag(config, "allowUntracked")
     sources = config.get("sources")
     if not isinstance(sources, list) or not sources:
         raise ClonerError("sources must be a nonempty list")
@@ -1821,8 +1862,9 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         if not isinstance(source, dict):
             raise ClonerError("Each source must be an object")
         source = _with_credentials(source, default_credentials, base_dir, credential_cache)
-        if not isinstance(source.get("submodules", default_submodules), bool):
-            raise ClonerError("submodules must be true or false")
+        _flag(source, "submodules", default_submodules)
+        _flag(source, "allowUntracked", default_untracked)
+        _affiliation(source)
         resolved_sources.append(source)
         name = folder_name(required(source, "name"))
         if name.casefold() in names:
@@ -1895,10 +1937,13 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
                     continue
                 target_key = str(parent / name).casefold()
                 if target_key in targets:
-                    raise ClonerError("Duplicate repository destination")
+                    raise ClonerError("Duplicate repository destination (another repository "
+                                      "with the same name uses this folder)")
                 targets.add(target_key)
                 if source.get("submodules", default_submodules):
                     repo = _replace(repo, submodules=True)
+                if source.get("allowUntracked", default_untracked):
+                    repo = _replace(repo, untracked=True)
                 tasks.append((repo, parent, label))
                 origins.append(index - 1)
             except (ClonerError, OSError) as exc:

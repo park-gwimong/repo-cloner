@@ -75,9 +75,11 @@ Admin이나 Write를 선택해도 Read가 자동으로 포함되지 않습니다
 | `DIVERGED` | 해당 저장소에서 직접 rebase 또는 merge 후 push. 이 도구는 자동으로 합치지 않음 |
 | `MISSING` | batch를 실행하면 clone됨 |
 | `SKIP (working tree or index has local changes)` | 변경을 커밋·stash하거나 되돌림 |
-| `SKIP (remote URL does not exactly match ...)` | `git remote -v`로 URL 확인. SSH/HTTPS 형식이나 끝의 `.git` 차이도 다른 주소로 봄. batch의 `protocol`과 맞추거나 `git remote set-url` |
+| `SKIP (remote URL does not exactly match ...)` | 사유 끝의 `this clone uses <URL>`이 이 clone의 원격 주소. 저장소 이름을 바꿨거나 옮겼다면 이 주소가 예전 것. 필요하면 `git remote -v`로 확인. SSH/HTTPS 형식이나 끝의 `.git` 차이도 다른 주소로 봄. batch의 `protocol`과 맞추거나 `git remote set-url` |
 | Bitbucket Cloud 저장소가 모두 `SKIP (remote URL does not exactly match ...)` | Bitbucket이 SSH clone 주소의 호스트를 `ssh.bitbucket.org`로 바꿨습니다. 예전에 받은 `git@bitbucket.org:...` 저장소는 `git remote set-url origin git@ssh.bitbucket.org:<workspace>/<repo>.git`으로 바꾸세요. 처음 접속하면 호스트 키 확인이 필요합니다(공식 키: `https://bitbucket.org/site/ssh`) |
 | `SKIP (HEAD is detached or unborn)` / `SKIP (missing or ambiguous upstream ...)` | 원격 추적 브랜치로 `git switch`하거나 `git branch --set-upstream-to` |
+| `SKIP (working tree or index has local changes)`인데 untracked 파일뿐임 | 파일을 커밋·삭제·`.gitignore`에 추가하거나, 설정에 `"allowUntracked": true` ([설정](CONFIGURATION.md#untracked-파일이-있는-저장소-갱신-allowuntracked)) |
+| `SKIP (Git refused the fast-forward; an untracked file is probably in the way)` | 원격이 추가한 파일과 같은 경로에 untracked 파일이 있음. 그 파일을 옮기거나 지운 뒤 다시 실행 |
 | `WARN (submodules not initialized ...)` | batch를 실행하거나 `git submodule update --init --recursive` |
 | `WARN (uses Git LFS but git-lfs is not installed ...)` | git-lfs 설치 후 `git lfs install`, 해당 저장소에서 `git lfs pull` |
 | `EXTRA` | 필요한 저장소면 batch 설정에 추가하고, 아니면 직접 정리. 이 도구는 지우지 않음. 최상위 폴더가 EXTRA면 예전 layout·source 이름으로 받은 폴더인지 확인. `uncommitted changes`·`unpushed commit(s)`·stash가 함께 나오면 이 PC에만 있는 작업이므로 PC를 옮기기 전에 push하거나 옮겨 둠 |

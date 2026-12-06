@@ -412,6 +412,7 @@ python repo_cloner.py -i --config batch.json
 
 없는 경로는 clone하고 기존 일반 디렉터리는 안전 조건을 확인한 뒤 현재 upstream만 fast-forward합니다.
 원격 URL이 다르거나 로컬 수정·untracked 파일·진행 중 Git 작업·불명확한 upstream이 있으면 건너뜁니다.
+untracked 파일만 있는 저장소도 갱신하려면 batch 설정에 `"allowUntracked": true`를 지정합니다([설정](docs/CONFIGURATION.md#untracked-파일이-있는-저장소-갱신-allowuntracked)).
 로컬 커밋은 보존하며 stash, reset, clean, rebase를 실행하지 않습니다. 서브모듈은 `"submodules": true`일 때만 clone 시 함께 받고, 안전 검사를 통과한 update 뒤에 `git submodule update --init --recursive`로 맞춥니다.
 Git LFS를 쓰는 저장소(루트 `.gitattributes`에 `filter=lfs`)인데 git-lfs가 없으면 clone 직후 `WARN`을 출력합니다.
 `UPDATE?`는 갱신 후보이며 안전 검사가 끝났다는 뜻은 아닙니다. `--dry-run`은 로컬에서 알 수 있는 사유(로컬 변경, URL 불일치, push 안 한 커밋 등)를 미리 검사해 해당 저장소를 `SKIP`으로 표시합니다. 원격의 새 커밋은 실제 실행에서 확인합니다.

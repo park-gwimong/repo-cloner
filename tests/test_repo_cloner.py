@@ -408,6 +408,46 @@ class ExistingUpdateTests(unittest.TestCase):
         self.assertEqual(self.update(), "skipped")
         self.assertEqual(untracked.read_text(), "untracked\n")
 
+    def update_allowing_untracked(self):
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            return app.clone(replace(self.repo(), untracked=True), self.fixture.root, False)
+
+    def test_allow_untracked_updates_and_keeps_the_untracked_file(self):
+        untracked = self.fixture.target / "untracked.txt"
+        untracked.write_text("untracked\n", encoding="utf-8")
+        self.fixture.push_change("remote\n")
+        self.assertEqual(self.update_allowing_untracked(), "updated")
+        self.assertEqual(self.fixture.target_head(), self.fixture.remote_head())
+        self.assertEqual(untracked.read_text(), "untracked\n")
+
+    def test_allow_untracked_still_skips_modified_and_staged_files(self):
+        (self.fixture.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        self.fixture.push_change("remote\n")
+        head = self.fixture.target_head()
+        self.assertEqual(self.update_allowing_untracked(), "skipped")
+        self.assertEqual(self.fixture.target_head(), head)
+        self.assertEqual((self.fixture.target / "file.txt").read_text(), "edited\n")
+
+    def test_allow_untracked_skips_when_the_update_would_write_over_the_file(self):
+        (self.fixture.writer / "new.txt").write_text("from remote\n", encoding="utf-8")
+        self.fixture.git(self.fixture.writer, "add", "new.txt")
+        self.fixture.git(self.fixture.writer, "commit", "-m", "add new.txt")
+        self.fixture.git(self.fixture.writer, "push", "origin", "main")
+        mine = self.fixture.target / "new.txt"
+        mine.write_text("mine\n", encoding="utf-8")
+        head = self.fixture.target_head()
+        self.assertEqual(self.update_allowing_untracked(), "skipped")
+        self.assertIn("an untracked file is probably in the way", self.output.getvalue())
+        self.assertEqual(self.fixture.target_head(), head)
+        self.assertEqual(mine.read_text(), "mine\n")
+
+    def test_url_mismatch_names_the_url_this_clone_uses(self):
+        other = app.Repository("target", str(self.fixture.remote) + "-other")
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            self.assertEqual(app.clone(other, self.fixture.root, False), "skipped")
+        self.assertIn(f"remote URL does not exactly match the configured repository "
+                      f"(this clone uses {self.fixture.remote})", self.output.getvalue())
+
     def test_nonascii_dirty_filename_is_decoded_and_preserved(self):
         untracked = self.fixture.target / "한글-☃.txt"
         untracked.write_text("untracked\n", encoding="utf-8")
@@ -945,10 +985,10 @@ class ExistingUpdateTests(unittest.TestCase):
         real_snapshot = app._snapshot
         calls = 0
 
-        def racing_snapshot(target, expected_url, hooks_path):
+        def racing_snapshot(*args):
             nonlocal calls
             calls += 1
-            snapshot = real_snapshot(target, expected_url, hooks_path)
+            snapshot = real_snapshot(*args)
             if calls == 2:
                 return replace(snapshot, head_oid="0" * 40)
             return snapshot

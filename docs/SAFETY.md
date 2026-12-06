@@ -4,8 +4,8 @@
 프로젝트 키 폴더가 추가됩니다. TUI는 프로젝트 표시 이름을 폴더로 사용합니다. 없는 경로는 clone하고,
 이미 있는 **일반 디렉터리**는 안전 조건을 모두 만족할 때만 현재 브랜치의 명시적
 upstream을 갱신합니다. 별도 `--update` 옵션은 없습니다. 실행 중 같은 저장소나
-출력 위치를 다른 프로세스에서 변경하지 마세요. 이 도구는 경쟁 상태를 원자적으로
-잠그지 않습니다.
+출력 위치를 다른 프로세스에서 변경하지 마세요. 같은 저장 경로에서 이 도구를 동시에 두 번 실행하는 것은
+잠금 파일(`.repo-cloner.lock`)로 막지만, 다른 프로그램의 변경까지 원자적으로 잠그지는 않습니다.
 
 기존 저장소를 갱신하려면 다음 조건이 모두 필요합니다.
 
@@ -30,7 +30,8 @@ upstream을 갱신합니다. 별도 `--update` 옵션은 없습니다. 실행 �
 `git@example.com:org/repo`, `https://example.com/org/repo/`는 각각 다른
 표현이므로 갱신하지 않습니다.
 - staged/unstaged/삭제/untracked 파일, dirty submodule, assume-unchanged/
-  skip-worktree 인덱스 항목이 없어야 합니다.
+  skip-worktree 인덱스 항목이 없어야 합니다. `"allowUntracked": true`인 저장소는 untracked 파일만 예외로 허용합니다.
+  그때도 untracked 파일은 바꾸지 않으며, 갱신이 그 파일을 덮어쓰게 되면 Git이 거부하고 `skipped`로 끝납니다.
 
 조건을 통과하면 현재 upstream 한 개만 목적지 ref 없이 `FETCH_HEAD`로 가져옵니다.
 `--refmap=`, `--no-tags`, `--no-prune`으로 다른 branch/tag/tracking ref의 변경을
@@ -47,10 +48,10 @@ local-only 또는 diverged 커밋은 보존하고 `skipped`로 끝납니다.
 `git status`·fast-forward 때 Git이 실행할 수 있습니다. 필터를 끄면 LFS 저장소가 동작하지 않으므로 막지 않습니다.
 신뢰할 수 없는 사람이 만든 폴더를 저장 경로 안에 두지 마세요.
 
-`--dry-run`은 API 목록 조회만 수행합니다. Git 실행, 임시 디렉터리 생성, clone,
-worktree 검사, 기존 디렉터리 갱신 자격 판정은 하지 않습니다. 없는 clone 대상과
-기존 일반 디렉터리는 `planned`, 파일/심볼릭 링크/junction 같은 명백한 비대상은
-`skipped`입니다.
+`--dry-run`은 API 목록 조회와 기존 저장소의 로컬 상태 읽기만 수행합니다. fetch, 임시 디렉터리 생성, clone,
+저장소 변경은 하지 않습니다. 기존 저장소는 Git 읽기 전용 명령으로 위 조건을 검사해 건너뛸 사유가 있으면 `skipped`,
+없으면 `planned`입니다(Git이 없으면 검사 없이 `planned`). 없는 clone 대상은 `planned`, 파일/심볼릭 링크/junction 같은
+명백한 비대상은 `skipped`입니다.
 
 마지막에 저장소당 한 번씩 다음 여섯 개 집계를 표시합니다.
 `cloned`, `updated`, `unchanged`, `skipped`, `planned`, `failed`.
