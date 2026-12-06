@@ -192,7 +192,19 @@ Done: cloned=1 updated=1 unchanged=0 skipped=0 planned=0 failed=0
 ```
 
 진행률은 **처리 완료한 저장소 수 / 실행 대상 저장소 수**입니다. 실패·건너뜀도 완료 수에 포함합니다.
-Git 자체 전송 진행률은 별도로 표시될 수 있습니다. 필터 제외나 source 조회 실패는 대상 분모 밖에서 집계됩니다.
+필터 제외나 source 조회 실패는 대상 분모 밖에서 집계됩니다.
+
+건너뛰거나 실패한 저장소가 있으면 `Done:` 줄 뒤에 사유와 경로를 한 번 더 모아 보여 줍니다. 긴 로그에서 마지막 몇 줄만 보면 됩니다.
+
+```text
+Done: cloned=0 updated=3 unchanged=14 skipped=1 planned=0 failed=1
+Needs attention (2):
+SKIP  company/APP/api-main | working tree or index has local changes | .../company/APP/api-main
+FAIL  company/OPS/web-admin | Clone failed (CalledProcessError) | .../company/OPS/web-admin
+```
+
+출력이 터미널일 때만 처리 중인 저장소의 경과 시간을 1초마다 다시 출력하고 Git 전송 진행률(`git clone --progress`)을 켭니다.
+파일이나 파이프로 보내면 저장소마다 시작·결과 줄만 남습니다.
 
 | 결과 | 의미 |
 | --- | --- |
@@ -217,7 +229,18 @@ Git 자체 전송 진행률은 별도로 표시될 수 있습니다. 필터 제�
 ## 자동화와 로그
 
 batch는 앱의 선택·확인 입력을 없애지만, **Git/SSH의 암호·호스트 키·인증 입력까지 자동 해결하지는 않습니다.**
-예약 실행 계정에서 먼저 Git 인증을 준비하세요. 아래 예제는 인증이 준비되지 않으면 프롬프트 대신 실패하도록 설정합니다.
+예약 실행 계정에서 먼저 Git 인증을 준비하세요.
+
+**표준 입력이 터미널이 아니면**(cron, 작업 스케줄러, CI, 다른 프로그램이 실행한 경우) batch는 답할 사람이 없다고 보고
+Git이 입력을 기다리는 대신 실패하게 합니다. 해당 저장소는 `failed`로 집계되고 나머지는 계속 처리합니다.
+
+- Git 프로세스의 표준 입력을 닫고 `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`를 적용합니다.
+- 기존 SSH 실행 파일과 옵션은 유지하면서 OpenSSH에는 `BatchMode=yes`·`StrictHostKeyChecking=yes`, PuTTY/plink 계열에는 `-batch`를 더합니다.
+  처음 접속하는 호스트는 자동으로 신뢰하지 않으므로 호스트 키를 미리 `known_hosts`에 등록해 두세요.
+- 자식 프로세스 환경에만 적용하며 전역 Git/SSH 설정은 바꾸지 않습니다. TUI 실행과 같은 정책입니다.
+
+터미널에서 직접 실행하면(출력만 파일로 보내는 경우 포함) 지금까지처럼 Git이 암호를 물을 수 있습니다.
+그때도 묻지 않게 하려면 아래 예제처럼 환경변수를 직접 지정하세요.
 
 PowerShell:
 

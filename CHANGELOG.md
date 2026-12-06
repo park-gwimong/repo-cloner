@@ -10,12 +10,19 @@
 - README에 dotfiles와 함께 쓰는 방법(토큰 없는 batch 설정, 실행 시 임시 파일로 토큰 전달, 기존 PC 적용 전 `--status` 확인) 추가.
 - 문제 해결에 Bitbucket SSH 호스트가 `ssh.bitbucket.org`로 바뀌어 기존 clone이 SKIP되는 경우 추가.
 
+### 추가
+
+- batch가 끝날 때 건너뛰거나 실패한 저장소를 사유·경로와 함께 `Needs attention` 아래에 다시 나열.
+- `--status`가 EXTRA 저장소의 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash를 표시. EXTRA 폴더는 그런 저장소만 아래 줄에 따로 나열.
+
 ### 수정
 
 - Windows에서 UTF-8이 아닌 이름의 로컬 브랜치가 있으면 `--status`가 `Git command failed (exit 128)`로 실패하던 문제. 브랜치별 커밋 수를 이름 대신 커밋 ID로 셈.
 
 ### 변경
 
+- 표준 입력이 터미널이 아닌 batch(예약 작업, CI)는 Git·SSH가 입력을 기다리지 않고 실패. TUI와 같은 비대화형 설정(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, SSH `BatchMode=yes`·`StrictHostKeyChecking=yes`)을 적용. 처음 접속하는 호스트의 키를 SSH 설정으로 자동 수락하던 예약 실행은 키를 미리 등록해야 함.
+- 출력이 터미널이 아니면 1초마다 반복하던 진행 줄과 Git 전송 진행률을 출력하지 않음. 저장소마다 시작·결과 줄만 남음.
 - `--status`가 다른 로컬 브랜치에만 있는 push 안 한 커밋을 `AHEAD`로, stash를 `WARN`으로 표시. 지금까지는 이런 저장소가 `OK`로 표시됨. `SKIP` 저장소에도 같은 정보를 덧붙임.
 
 ## [0.4.0] - 2026-11-29
