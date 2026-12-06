@@ -7,7 +7,8 @@ __version__ = "0.5.0"
 import argparse
 import base64
 from contextlib import contextmanager, redirect_stdout
-from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace as _replace
 import errno
 from fnmatch import fnmatchcase
@@ -40,6 +41,8 @@ _git_process_runner = ContextVar("git_process_runner", default=None)
 _unattended = ContextVar("unattended", default=None)
 # Reasons for skipped repositories, collected so a batch can repeat them at the end.
 _skip_reasons = ContextVar("skip_reasons", default=None)
+# True while repositories are processed side by side ("jobs" above 1).
+_parallel = ContextVar("parallel", default=False)
 
 
 def _run_git_process(command, **kwargs):
@@ -1011,7 +1014,8 @@ def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
     try:
         command = ["git", "clone"]
         # The TUI reads the meter through its runner; a log file would only collect carriage returns.
-        if _git_process_runner.get() is not None or _is_terminal(sys.stderr):
+        # Several meters at once would overwrite each other.
+        if _git_process_runner.get() is not None or (_is_terminal(sys.stderr) and not _parallel.get()):
             command.append("--progress")
         if repo.submodules:
             command.append("--recurse-submodules")
@@ -1200,6 +1204,7 @@ def _offer_batch_save(ui, config_path: Path, root: Path, protocol: str,
 
 
 _LOCK_NAME = ".repo-cloner.lock"
+_MAX_JOBS = 16
 _STATUS_STATES = ("ok", "behind", "ahead", "diverged", "missing", "skip", "warn", "partial", "extra", "error")
 
 
@@ -1846,6 +1851,9 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
     project_layout = layout == "project" and ui is None
     default_submodules = _flag(config, "submodules")
     default_untracked = _flag(config, "allowUntracked")
+    jobs = config.get("jobs", 1)
+    if isinstance(jobs, bool) or not isinstance(jobs, int) or not 1 <= jobs <= _MAX_JOBS:
+        raise ClonerError(f"jobs must be a whole number from 1 to {_MAX_JOBS}")
     sources = config.get("sources")
     if not isinstance(sources, list) or not sources:
         raise ClonerError("sources must be a nonempty list")
@@ -1989,22 +1997,68 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
     if dry_run or not tasks:
         return _execute(tasks, counts, dry_run, interactive, progress_ui)
     with _run_lock(root):
-        return _execute(tasks, counts, dry_run, interactive, progress_ui)
+        return _execute(tasks, counts, dry_run, interactive, progress_ui, jobs)
 
 
-def _execute(tasks: list, counts: dict, dry_run: bool, interactive: bool, progress_ui) -> int:
+def _run_parallel(tasks: list, counts: dict, jobs: int, attention: list) -> None:
+    """Process repositories side by side; each one still runs the same clone/update steps.
+
+    Lines of different repositories interleave, so every line names its repository.
+    """
+    def work(repo, parent):
+        reasons = []
+        _skip_reasons.set(reasons)
+        _parallel.set(True)
+        try:
+            return clone(repo, parent, False), reasons
+        except (ClonerError, OSError) as exc:
+            return exc, reasons
+
+    results = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        # Worker threads do not see this thread's context, so hand each task a copy.
+        futures = {pool.submit(copy_context().run, work, repo, parent): index
+                   for index, (repo, parent, _label) in enumerate(tasks)}
+        try:
+            for completed, future in enumerate(as_completed(futures), 1):
+                index = futures[future]
+                repo, parent, label = tasks[index]
+                outcome, reasons = future.result()
+                if isinstance(outcome, Exception):
+                    print(f"[{label}/{repo.name}] {outcome}", file=sys.stderr, flush=True)
+                    results[index] = f"FAIL  {label}/{repo.name} | {outcome} | {parent / repo.name}"
+                    outcome = "failed"
+                elif outcome == "skipped":
+                    reason = reasons[-1] if reasons else "see the SKIP line above"
+                    results[index] = f"SKIP  {label}/{repo.name} | {reason} | {parent / repo.name}"
+                counts[outcome] += 1
+                print(f"Progress: {completed}/{len(tasks)} ({completed * 100 // len(tasks)}%) "
+                      f"{outcome.upper()} {label}/{repo.name}", flush=True)
+        except BaseException:
+            # Stop handing out work; repositories already running finish their current Git command.
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+    attention.extend(results[index] for index in sorted(results))
+
+
+def _execute(tasks: list, counts: dict, dry_run: bool, interactive: bool, progress_ui, jobs: int = 1) -> int:
     if progress_ui is not None and tasks and not dry_run:
         from repo_cloner_progress import execute
 
         return execute(progress_ui, tasks, counts, clone, ClonerError, _git_process_runner)
     # A batch started without a terminal (scheduler, CI, pipe) cannot answer a Git or SSH prompt.
-    unattended = not interactive and not dry_run and not _is_terminal(sys.stdin)
+    # Side by side, prompts from several Git processes could not be told apart either.
+    unattended = not dry_run and ((not interactive and not _is_terminal(sys.stdin)) or jobs > 1)
     attention = []
     reasons = []
     tokens = [(_skip_reasons, _skip_reasons.set(reasons))]
     if unattended:
         tokens.append((_unattended, _unattended.set({})))
     try:
+        if jobs > 1 and len(tasks) > 1:
+            print(f"Jobs: up to {jobs} repositories at a time", flush=True)
+            _run_parallel(tasks, counts, jobs, attention)
+            tasks = []
         for completed, (repo, parent, label) in enumerate(tasks):
             del reasons[:]
             try:

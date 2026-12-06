@@ -7,7 +7,7 @@
 | 구분 | TUI (기본) | batch / 번호 입력 모드 |
 | --- | --- | --- |
 | 권장 파일 | repositories.json | batch.json |
-| 최상위 필드 | username, token만 허용 | credentials, destination, protocol, layout, submodules, sources |
+| 최상위 필드 | username, token만 허용 | credentials, destination, protocol, layout, submodules, allowUntracked, jobs, sources |
 | 인증 위치 | 최상위 | 참조한 인증 파일 또는 sources의 각 항목 |
 | 작업 대상·경로 | TUI에서 입력·선택 | 파일에서 읽음 |
 | 저장·파일 병합 | 선택하면 batch 파일로 저장 | `credentials`로 지정한 인증 파일만 읽음 |
@@ -34,6 +34,7 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | `protocol` | `ssh` 또는 `https` / `ssh` | API provider의 clone URL 형식 |
 | `submodules` | `true` / `false` / `false` | 서브모듈 초기화 기본값. source별 `submodules`가 우선 |
 | `allowUntracked` | `true` / `false` / `false` | untracked 파일만 있는 저장소도 갱신. source별 값이 우선 ([아래](#untracked-파일이-있는-저장소-갱신-allowuntracked)) |
+| `jobs` | 정수 1~16 / `1` | 동시에 처리할 저장소 수. 2 이상이면 Git이 입력을 묻지 않음 ([batch 가이드](BATCH.md#동시에-여러-저장소-처리-jobs)) |
 | `layout` | `source` 또는 `project` / `source` | 저장 폴더 규칙. `project`는 TUI와 같은 경로 ([batch 가이드](BATCH.md#tui와-같은-경로-쓰기-layout-project)) |
 | `sources` | 비어 있지 않은 객체 배열 / 필수 | 순서대로 실행할 연결 및 대상 |
 

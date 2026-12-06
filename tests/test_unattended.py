@@ -16,12 +16,12 @@ class UnattendedBatchTests(GitTestCase):
         self.team = self.dest / "team"
         self.team.mkdir(parents=True)
 
-    def batch(self, names=("target",), *, tty):
+    def batch(self, names=("target",), *, tty, **settings):
         config = self.fixture.root / "batch.json"
         config.write_text(json.dumps({"destination": str(self.dest), "sources": [{
             "name": "team", "provider": "git",
             "repositories": [{"name": n, "url": str(self.fixture.remote)} for n in names],
-        }]}), encoding="utf-8")
+        }], **settings}), encoding="utf-8")
         calls = []
         real = subprocess.run
 
@@ -130,6 +130,53 @@ class UnattendedBatchTests(GitTestCase):
         for bad in ({"allowUntracked": "yes"}, {"source": {"allowUntracked": 1}}):
             with self.assertRaises(app.ClonerError):
                 self.run_config(**bad)
+
+    def test_jobs_process_repositories_side_by_side_with_the_same_results(self):
+        names = ("one", "two", "three", "four")
+        code, output, calls = self.batch(names, tty=True, jobs=3)
+        self.assertEqual(code, 0, output)
+        self.assertIn("Jobs: up to 3 repositories at a time", output)
+        self.assertIn("cloned=4", output)
+        self.assertIn("Progress: 4/4 (100%)", output)
+        for name in names:
+            self.assertTrue((self.team / name / ".git").exists(), name)
+        clones = self.clone_calls(calls)
+        self.assertEqual(len(clones), 4)
+        for command, kwargs in clones:
+            # Even on a terminal: prompts and meters from several processes would collide.
+            self.assertNotIn("--progress", command)
+            self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+        # A second run updates them and reports problems in configuration order.
+        (self.team / "three" / "scratch.txt").write_text("local\n", encoding="utf-8")
+        (self.team / "blocked").write_text("a file\n", encoding="utf-8")
+        self.fixture.push_change("remote\n")
+        code, output, _ = self.batch(("blocked", *names), tty=False, jobs=4)
+        self.assertEqual(code, 0, output)
+        self.assertIn("updated=3", output)
+        self.assertIn("skipped=2", output)
+        tail = output[output.index("Needs attention (2):"):].splitlines()
+        self.assertTrue(tail[1].startswith("SKIP  team/blocked | existing path is not a regular directory"))
+        self.assertTrue(tail[2].startswith("SKIP  team/three | working tree or index has local changes"))
+
+    def test_jobs_report_failures_and_keep_going(self):
+        real = app.clone
+
+        def flaky(repo, parent, dry_run):
+            if repo.name == "two":
+                raise app.ClonerError("Clone failed (CalledProcessError)")
+            return real(repo, parent, dry_run)
+
+        with patch.object(app, "clone", side_effect=flaky):
+            code, output, _ = self.batch(("one", "two", "three"), tty=False, jobs=2)
+        self.assertEqual(code, 1)
+        self.assertIn("cloned=2", output)
+        self.assertIn("failed=1", output)
+        self.assertIn("FAIL  team/two | Clone failed (CalledProcessError)", output)
+
+    def test_jobs_must_be_a_small_whole_number(self):
+        for bad in (0, 17, 1.5, "4", True):
+            with self.subTest(jobs=bad), self.assertRaises(app.ClonerError):
+                self.batch(tty=False, jobs=bad)
 
     def test_a_second_run_on_the_same_destination_is_refused(self):
         with app._run_lock(self.dest):

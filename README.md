@@ -40,7 +40,7 @@ Python 3.10 이상과 Git이 필요하며 런타임 외부 라이브러리는 �
 - Python 표준 라이브러리 기반 구현, Windows/macOS/Linux CI 구성
 
 복제 단위는 Git 저장소의 일반 작업 트리입니다. 전체 refs를 보관하는 mirror 백업,
-로컬 미커밋 변경 백업, 여러 저장소의 병렬 clone은 지원하지 않습니다. 서브모듈은 batch 설정의 `"submodules": true`로 켤 수 있습니다.
+로컬 미커밋 변경 백업은 지원하지 않습니다. 저장소는 기본으로 하나씩 처리하며 batch 설정의 `"jobs"`로 여러 개를 동시에 처리할 수 있습니다. 서브모듈은 batch 설정의 `"submodules": true`로 켤 수 있습니다.
 
 ## 요구 사항과 설치
 
