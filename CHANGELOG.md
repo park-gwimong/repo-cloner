@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-07
+
 ### 추가
 
 - `gitlab` provider(batch·`-i`): GitLab 그룹의 프로젝트를 조회. 자체 서버는 `baseUrl`, 하위 그룹은 `includeSubgroups`. `skipArchived`·`skipForks` 지원.
