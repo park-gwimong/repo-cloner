@@ -17,6 +17,38 @@ import time
 from repo_cloner_tui import clipped
 
 
+def noninteractive_environment(cwd, ssh_commands):
+    """Environment for a Git process that must never wait for a prompt.
+
+    ssh_commands caches the SSH command per working directory. Used by the TUI
+    and by batch runs that have no terminal to answer a prompt.
+    """
+    env = os.environ.copy()
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    # Preserve the configured SSH executable/options, adding noninteractive policy.
+    key = str(cwd or os.getcwd())
+    if key not in ssh_commands:
+        command = env.get("GIT_SSH_COMMAND")
+        if not command:
+            result = subprocess.run(["git", "config", "--get", "core.sshCommand"], cwd=cwd,
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            command = result.stdout.strip() if result.returncode == 0 else ""
+        if not command:
+            command = shlex.quote(env["GIT_SSH"]) if env.get("GIT_SSH") else "ssh"
+        if env.get("GIT_SSH_VARIANT") in {"plink", "putty", "tortoiseplink"} or "plink" in command.lower():
+            command += " -batch"
+        else:
+            # First value wins in OpenSSH, so prepend to existing -o options.
+            # Keep the executable and append policy before its remaining arguments.
+            parts = re.match(r'''^(\s*(?:"[^"]+"|'[^']+'|\S+))(.*)$''', command, re.DOTALL)
+            if not parts:
+                raise OSError("Empty SSH command")
+            command = parts[1] + " -o BatchMode=yes -o StrictHostKeyChecking=yes" + parts[2]
+        ssh_commands[key] = command
+    env["GIT_SSH_COMMAND"] = ssh_commands[key]
+    return env
+
+
 class Progress:
     def __init__(self, ui, total, counts):
         self.ui = ui
@@ -96,30 +128,7 @@ class Progress:
         self.output.flush()
 
     def environment(self, cwd):
-        env = os.environ.copy()
-        env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
-        # Preserve the configured SSH executable/options, adding noninteractive policy.
-        key = str(cwd or os.getcwd())
-        if key not in self.ssh_commands:
-            command = env.get("GIT_SSH_COMMAND")
-            if not command:
-                result = subprocess.run(["git", "config", "--get", "core.sshCommand"], cwd=cwd,
-                                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                command = result.stdout.strip() if result.returncode == 0 else ""
-            if not command:
-                command = shlex.quote(env["GIT_SSH"]) if env.get("GIT_SSH") else "ssh"
-            if env.get("GIT_SSH_VARIANT") in {"plink", "putty", "tortoiseplink"} or "plink" in command.lower():
-                command += " -batch"
-            else:
-                # First value wins in OpenSSH, so prepend to existing -o options.
-                # Keep the executable and append policy before its remaining arguments.
-                parts = re.match(r'''^(\s*(?:"[^"]+"|'[^']+'|\S+))(.*)$''', command, re.DOTALL)
-                if not parts:
-                    raise OSError("Empty SSH command")
-                command = parts[1] + " -o BatchMode=yes -o StrictHostKeyChecking=yes" + parts[2]
-            self.ssh_commands[key] = command
-        env["GIT_SSH_COMMAND"] = self.ssh_commands[key]
-        return env
+        return noninteractive_environment(cwd, self.ssh_commands)
 
     @staticmethod
     def stop(process):

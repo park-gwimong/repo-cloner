@@ -113,7 +113,9 @@ class ProjectProgressTests(unittest.TestCase):
             self.assertTrue(reported.wait(5), 'No live progress while clone was running')
             raise app.ClonerError('failure')
 
-        with patch('builtins.print', side_effect=print_line), patch.object(app, 'clone', side_effect=clone):
+        # The heartbeat is for a person watching a terminal; logs get one line per repository.
+        with patch('builtins.print', side_effect=print_line), patch.object(app, 'clone', side_effect=clone), \
+                patch.object(app.sys.stdout, 'isatty', return_value=True, create=True):
             with self.assertRaises(app.ClonerError):
                 app._run_with_progress(app.Repository('repo', 'git@example.com:p/repo.git'),
                                        self.root, False, 0, 1, 'team/repo')

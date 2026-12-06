@@ -34,11 +34,39 @@ class ClonerError(Exception):
 
 
 _git_process_runner = ContextVar("git_process_runner", default=None)
+# SSH command cache while a batch runs without a terminal; None when prompts are allowed.
+_unattended = ContextVar("unattended", default=None)
+# Reasons for skipped repositories, collected so a batch can repeat them at the end.
+_skip_reasons = ContextVar("skip_reasons", default=None)
 
 
 def _run_git_process(command, **kwargs):
     runner = _git_process_runner.get()
-    return (runner or subprocess.run)(command, **kwargs)
+    if runner is not None:
+        return runner(command, **kwargs)
+    ssh_commands = _unattended.get()
+    if ssh_commands is not None:
+        # Nobody can answer a prompt: fail instead of waiting for one forever.
+        from repo_cloner_progress import noninteractive_environment
+
+        kwargs.setdefault("stdin", subprocess.DEVNULL)
+        kwargs["env"] = noninteractive_environment(kwargs.get("cwd"), ssh_commands)
+    return subprocess.run(command, **kwargs)
+
+
+def _is_terminal(stream) -> bool:
+    """False for files, pipes and a missing stream (e.g. a Windows service has no stdin)."""
+    try:
+        return stream is not None and stream.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _skip_message(target: Path, reason: str) -> str:
+    reasons = _skip_reasons.get()
+    if reasons is not None:
+        reasons.append(reason)
+    return f"SKIP  {target} ({reason})"
 
 
 class _SkipUpdate(Exception):
@@ -627,10 +655,10 @@ def _update_existing(repo: Repository, target: Path) -> str:
     """Fetch the configured upstream and fast-forward one existing worktree."""
     target_abs = Path(os.path.abspath(os.fspath(target)))
     if not _present(target_abs / ".git"):
-        print(f"SKIP  {target} (directory is not a Git worktree)")
+        print(_skip_message(target, "directory is not a Git worktree"))
         return "skipped"
     if _remote_identity(repo.url) is None:
-        print(f"SKIP  {target} (configured remote URL is not safely identifiable)")
+        print(_skip_message(target, "configured remote URL is not safely identifiable"))
         return "skipped"
     try:
         temporary, hooks_path = _prepare_hooks(target_abs)
@@ -673,7 +701,7 @@ def _update_existing(repo: Repository, target: Path) -> str:
             left, right = _ref_counts(target, initial.head_oid, fetched_oid, hooks_path)
             if left:
                 result = "skipped"
-                message = f"SKIP  {target} (local branch is ahead of or diverged from upstream)"
+                message = _skip_message(target, "local branch is ahead of or diverged from upstream")
             elif right == 0:
                 result = "unchanged"
                 message = f"OK    {target} (already up to date)"
@@ -714,7 +742,7 @@ def _update_existing(repo: Repository, target: Path) -> str:
                 _update_submodules(target, hooks_path)
         except _SkipUpdate as exc:
             result = "skipped"
-            message = f"SKIP  {target} ({exc})"
+            message = _skip_message(target, str(exc))
         except BaseException as exc:
             operation_error = exc
     finally:
@@ -921,7 +949,7 @@ def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
     target = parent / folder_name(repo.name)
     if target.exists() or target.is_symlink() or _is_reparse_point(target):
         if not target.is_dir() or target.is_symlink() or _is_reparse_point(target):
-            print(f"SKIP  {target} (existing path is not a regular directory)")
+            print(_skip_message(target, "existing path is not a regular directory"))
             return "skipped"
         if dry_run:
             url = repo.url if _remote_identity(repo.url) is not None else "(unsupported URL)"
@@ -938,7 +966,10 @@ def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
     temporary = parent / f".clone-{uuid4().hex}"
     print(f"CLONE {target}", flush=True)
     try:
-        command = ["git", "clone", "--progress"]
+        command = ["git", "clone"]
+        # The TUI reads the meter through its runner; a log file would only collect carriage returns.
+        if _git_process_runner.get() is not None or _is_terminal(sys.stderr):
+            command.append("--progress")
         if repo.submodules:
             command.append("--recurse-submodules")
         _run_git_process([*command, "--", repo.url, str(temporary)], check=True)
@@ -1599,7 +1630,7 @@ def _run_with_progress(repo: Repository, parent: Path, dry_run: bool,
 
     report()
     worker = None
-    if not dry_run:
+    if not dry_run and _is_terminal(sys.stdout):
         worker = threading.Thread(target=heartbeat, daemon=True)
         worker.start()
     try:
@@ -1766,18 +1797,39 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         from repo_cloner_progress import execute
 
         return execute(progress_ui, tasks, counts, clone, ClonerError, _git_process_runner)
-    for completed, (repo, parent, label) in enumerate(tasks):
-        try:
-            outcome = _run_with_progress(repo, parent, dry_run, completed, len(tasks),
-                                         f"{label}/{repo.name}")
-            counts[outcome] += 1
-        except (ClonerError, OSError) as exc:
-            outcome = "failed"
-            counts[outcome] += 1
-            print(f"[{label}/{repo.name}] {exc}", file=sys.stderr, flush=True)
-        print(f"Progress: {completed + 1}/{len(tasks)} ({(completed + 1) * 100 // len(tasks)}%) "
-              f"{outcome.upper()} {label}/{repo.name}", flush=True)
+    # A batch started without a terminal (scheduler, CI, pipe) cannot answer a Git or SSH prompt.
+    unattended = not interactive and not dry_run and not _is_terminal(sys.stdin)
+    attention = []
+    reasons = []
+    tokens = [(_skip_reasons, _skip_reasons.set(reasons))]
+    if unattended:
+        tokens.append((_unattended, _unattended.set({})))
+    try:
+        for completed, (repo, parent, label) in enumerate(tasks):
+            del reasons[:]
+            try:
+                outcome = _run_with_progress(repo, parent, dry_run, completed, len(tasks),
+                                             f"{label}/{repo.name}")
+                counts[outcome] += 1
+                if outcome == "skipped":
+                    reason = reasons[-1] if reasons else "see the SKIP line above"
+                    attention.append(f"SKIP  {label}/{repo.name} | {reason} | {parent / repo.name}")
+            except (ClonerError, OSError) as exc:
+                outcome = "failed"
+                counts[outcome] += 1
+                print(f"[{label}/{repo.name}] {exc}", file=sys.stderr, flush=True)
+                attention.append(f"FAIL  {label}/{repo.name} | {exc} | {parent / repo.name}")
+            print(f"Progress: {completed + 1}/{len(tasks)} ({(completed + 1) * 100 // len(tasks)}%) "
+                  f"{outcome.upper()} {label}/{repo.name}", flush=True)
+    finally:
+        for variable, token in reversed(tokens):
+            variable.reset(token)
     print("Done: " + " ".join(f"{key}={value}" for key, value in counts.items()), flush=True)
+    if attention:
+        # In a long log the reasons scroll away; repeat them where the run ends.
+        print(f"Needs attention ({len(attention)}):", flush=True)
+        for line in attention:
+            print(line, flush=True)
     return 1 if counts["failed"] else 0
 
 
