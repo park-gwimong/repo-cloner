@@ -72,8 +72,10 @@ GitHub 개인 계정은 [github-user 예제](../examples/batch.github-user.json)
 `provider: "github-user"`와 token을 지정하면 본인 소유 저장소를 조회하며 organization 필드는 넣지 않습니다.
 계정명 입력은 필요 없고 저장 폴더명은 source.name으로 지정합니다. 조직은 기존 provider github를 사용합니다.
 
-`--dry-run`은 Git 실행·폴더 생성·로컬 갱신 자격 검사를 하지 않습니다. API source는 조회를 위해 네트워크와 인증이 필요합니다.
-실행 전 표시되는 `UPDATE?`는 갱신 후보라는 뜻입니다. dry-run 성공만으로 Git 인증이나 실제 갱신 성공이 보장되지는 않습니다.
+`--dry-run`은 폴더를 만들거나 저장소를 바꾸지 않고 fetch도 하지 않습니다. API source는 조회를 위해 네트워크와 인증이 필요합니다.
+기존 저장소는 로컬 상태만 읽어 실행 때 건너뛸 사유가 있으면 `SKIP`과 사유를 표시하고 `skipped`로 집계합니다
+(로컬 변경, 원격 URL 불일치, detached HEAD, 마지막 fetch 기준으로 push 안 한 커밋 등). Git이 설치되어 있지 않으면 이 검사를 생략합니다.
+`UPDATE?`는 로컬 검사를 통과한 갱신 후보라는 뜻입니다. 원격의 새 커밋과 Git 인증은 실제 실행에서 확인하므로 dry-run 성공이 갱신 성공을 보장하지는 않습니다.
 
 ## 프로젝트별 저장 경로
 
@@ -275,7 +277,11 @@ Git이 실행 계정의 PATH에 있어야 하며 그 계정의 SSH 키·Git Cred
 현재 브랜치와 원격 URL·upstream·작업 트리 상태가 안전할 때만 fast-forward합니다.
 진행 중 Git 작업, 로컬 수정, untracked 파일, 원격 URL 차이는 건너뛰는 사유입니다.
 `stash`, `reset`, `clean`, `rebase`를 실행하지 않습니다. 서브모듈은 기본적으로 초기화하지 않으며 `"submodules": true`로 켤 수 있습니다([설정](CONFIGURATION.md#서브모듈과-git-lfs)).
-실행 전후 상태 비교는 `python repo_cloner.py --status --config batch.json`을 사용하세요([README](../README.md#여러-pc에서-같은-구성-만들기)).
+실행 전후 상태 비교는 `python repo_cloner.py --status --config batch.json`을 사용하세요. `--fetch`를 더하면 원격의 최신 커밋까지 비교하고 `--json`은 결과를 JSON으로 출력합니다([README](../README.md#여러-pc에서-같은-구성-만들기)).
+
+실제 실행은 저장 경로에 `.repo-cloner.lock` 파일로 잠금을 잡습니다. 같은 저장 경로에서 다른 실행이 진행 중이면
+`Another repo-cloner run is using ...` 오류로 끝나며 아무것도 바꾸지 않습니다. 예약 실행이 이전 실행과 겹칠 때를 위한 것입니다.
+잠금은 프로세스가 끝나면 운영체제가 해제하므로 비정상 종료 뒤에 파일이 남아 있어도 다음 실행을 막지 않습니다. `--dry-run`과 `--status`는 잠금을 잡지 않습니다.
 
 실패한 clone의 임시 폴더는 `.clone-<임의 값>`으로 남을 수 있습니다. 출력된 경로를 확인하고 원인을 해결하세요.
 일부 갱신은 skipped여도 FETCH_HEAD나 tracking metadata를 갱신했을 수 있습니다. 정확한 보호 범위는 [안전 정책](SAFETY.md)을 보세요.

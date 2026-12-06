@@ -134,7 +134,7 @@ repo-cloner
 | TUI (기본) | `python repo_cloner.py` | 인증 전용 repositories.json | 화면 설정·다중 선택, 마지막 Enter로 실행 | 목록을 탐색하며 수동 실행 |
 | Batch | `python repo_cloner.py --batch --config batch.json` | 전체 source 설정 | 앱 선택·확인 없음 | 같은 대상 반복 실행, 예약 작업, CI |
 | 번호 입력 | `python repo_cloner.py -i --config batch.json` | 전체 source 설정 | 번호 선택 후 y로 실행, Enter는 취소 | 단순 콘솔에서 선택 실행 |
-| 상태 점검 | `python repo_cloner.py --status --config batch.json` | 전체 source 설정 | 없음 (읽기 전용) | 다른 PC와 맞는지, push 안 한 작업이 있는지 확인 |
+| 상태 점검 | `python repo_cloner.py --status --config batch.json` | 전체 source 설정 | 없음 (`--fetch` 없이는 읽기 전용) | 다른 PC와 맞는지, push 안 한 작업이 있는지 확인 |
 
 세 실행 모드 모두 `--dry-run`을 지원합니다. `--batch`, `-i`, `--tui`, `--status`는 동시에 지정할 수 없습니다.
 전체 설정 파일은 `"credentials"` 필드로 인증 전용 파일을 참조할 수 있습니다. 지정하지 않으면 두 파일을 합치지 않습니다.
@@ -239,6 +239,16 @@ python repo_cloner.py --status --config batch.json
 | `ERROR` | Git 검사 실패 |
 
 `--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
+원격의 최신 커밋까지 비교하려면 `--fetch`를 더합니다. batch가 갱신할 때와 같은 방식으로 현재 브랜치의 upstream만 fetch하고 작업 트리와 로컬 브랜치는 바꾸지 않습니다.
+batch가 건너뛸 저장소(로컬 변경, URL 불일치 등)는 fetch하지 않습니다. fetch가 실패한 저장소는 `WARN`으로 표시하고 마지막 fetch 기준으로 비교합니다.
+
+```bash
+python repo_cloner.py --status --fetch --config batch.json
+python repo_cloner.py --status --json --config batch.json > status.json
+```
+
+`--json`은 결과를 JSON 문서 하나로 표준 출력에 쓰고 진행 줄은 표준 오류로 보냅니다. 다른 스크립트나 알림에서 읽을 때 사용합니다.
+문서에는 `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`)가 들어 있습니다.
 모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
 다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
 `SKIP` 저장소에도 다른 브랜치의 push 안 한 커밋과 stash가 있으면 사유 뒤에 함께 표시합니다.
@@ -374,10 +384,12 @@ Git URL에는 비밀번호나 토큰을 넣지 않습니다. Bitbucket Cloud 토
 | 옵션 없음 / `--tui` | TUI 설정 및 프로젝트·저장소 선택 |
 | `--config PATH` | 인증 JSON 경로. 기본값 `repositories.json` |
 | `--destination PATH` | TUI 저장 경로의 초기값. 화면에서 변경 가능 |
-| `--dry-run` | 조회·대상 표시만 수행. Git 실행 및 폴더 생성 없음 |
+| `--dry-run` | 조회·대상 표시만 수행. 폴더를 만들거나 저장소를 바꾸지 않으며, 기존 저장소는 로컬 상태만 읽어 건너뛸 사유를 표시 |
 | `--batch` | 별도의 전체 source 설정 파일로 확인 입력 없이 일괄 실행 |
 | `--interactive`, `-i` | 별도의 전체 source 설정 파일로 기존 번호 입력 모드 실행 |
 | `--status` | 전체 source 설정과 로컬 폴더 비교. 읽기 전용, fetch 없음 |
+| `--fetch` | `--status`와 함께 사용. 비교 전에 각 저장소의 upstream을 fetch (작업 트리는 그대로) |
+| `--json` | `--status`와 함께 사용. 결과를 JSON으로 표준 출력에 기록 |
 | `--version` | 설치된 버전 출력. PC 간 버전 확인용 |
 | `--help` | 도움말 |
 
@@ -402,7 +414,8 @@ python repo_cloner.py -i --config batch.json
 원격 URL이 다르거나 로컬 수정·untracked 파일·진행 중 Git 작업·불명확한 upstream이 있으면 건너뜁니다.
 로컬 커밋은 보존하며 stash, reset, clean, rebase를 실행하지 않습니다. 서브모듈은 `"submodules": true`일 때만 clone 시 함께 받고, 안전 검사를 통과한 update 뒤에 `git submodule update --init --recursive`로 맞춥니다.
 Git LFS를 쓰는 저장소(루트 `.gitattributes`에 `filter=lfs`)인데 git-lfs가 없으면 clone 직후 `WARN`을 출력합니다.
-`UPDATE?`는 갱신 후보이며 안전 검사가 끝났다는 뜻은 아닙니다.
+`UPDATE?`는 갱신 후보이며 안전 검사가 끝났다는 뜻은 아닙니다. `--dry-run`은 로컬에서 알 수 있는 사유(로컬 변경, URL 불일치, push 안 한 커밋 등)를 미리 검사해 해당 저장소를 `SKIP`으로 표시합니다. 원격의 새 커밋은 실제 실행에서 확인합니다.
+같은 저장 경로에서 실행이 이미 진행 중이면 두 번째 실행은 시작하지 않고 오류로 끝납니다(예약 실행이 겹치는 경우).
 
 진행률은 처리한 저장소 수를 기준으로 하며 마지막에 `cloned`, `updated`, `unchanged`,
 `skipped`, `planned`, `failed`를 집계합니다. 실패한 source·저장소 뒤에도 나머지를 처리합니다.

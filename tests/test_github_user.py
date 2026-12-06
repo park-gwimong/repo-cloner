@@ -98,7 +98,10 @@ class GitHubUserTests(unittest.TestCase):
         ui = Mock()
         ui.select.return_value = [0]
         ui.confirm.return_value = True
-        root = Path.cwd() / "unused-github-test-output"
+        # A real run creates the destination to hold its lock file.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name) / "output"
         config = {"destination": str(root), "sources": [self.source]}
         with patch.object(app.Api, "get", return_value=[{"name": "repo", "ssh_url": "git@github.com:me/repo.git"}]), \
                 patch.object(app, "clone", return_value="cloned") as clone, \

@@ -103,5 +103,32 @@ class UnattendedBatchTests(GitTestCase):
         self.assertIn("FAIL  team/other | Clone failed (CalledProcessError)", tail)
 
 
+    def test_a_second_run_on_the_same_destination_is_refused(self):
+        with app._run_lock(self.dest):
+            with self.assertRaises(app.ClonerError) as raised:
+                with app._run_lock(self.dest):
+                    pass
+            self.assertIn("Another repo-cloner run is using", str(raised.exception))
+        # Released with the first run: the next one proceeds.
+        with app._run_lock(self.dest):
+            pass
+
+    def test_only_a_real_run_takes_the_lock(self):
+        lock = self.dest / app._LOCK_NAME
+        config = self.fixture.root / "batch.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [{
+            "name": "team", "provider": "git",
+            "repositories": [{"name": "target", "url": str(self.fixture.remote)}],
+        }]}), encoding="utf-8")
+        self.run_quiet(app.run, config, True)
+        self.run_quiet(app.run, config, status=True)
+        self.assertFalse(lock.exists())
+        self.batch(tty=False)
+        self.assertTrue(lock.exists())
+        # The lock file is not reported as something on disk outside the configuration.
+        code, output = self.run_quiet(app.run, config, status=True)
+        self.assertEqual(code, 0, output)
+
+
 if __name__ == "__main__":
     unittest.main()
