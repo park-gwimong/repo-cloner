@@ -6,8 +6,10 @@ __version__ = "0.4.0"
 
 import argparse
 import base64
+from contextlib import contextmanager, redirect_stdout
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace as _replace
+import errno
 from fnmatch import fnmatchcase
 import json
 import os
@@ -945,6 +947,28 @@ def _is_reparse_point(path: Path) -> bool:
     return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
+def _update_blocker(repo: Repository, target: Path) -> tuple[bool, str | None]:
+    """Local reason an update of target would be skipped: (checked, reason).
+
+    Read-only and without a fetch, so it shows what is known before execution.
+    checked is False when Git is unavailable or the repository cannot be read.
+    """
+    if _remote_identity(repo.url) is None:
+        return True, "configured remote URL is not safely identifiable"
+    if not shutil.which("git"):
+        return False, None
+    try:
+        snapshot = _snapshot(target, repo.url, None)
+        tracking = _oid(target, snapshot.upstream.tracking_ref, None, optional=True)
+        if tracking is not None and _ref_counts(target, snapshot.head_oid, tracking, None)[0]:
+            return True, "local branch is ahead of or diverged from upstream (as of the last fetch)"
+    except _SkipUpdate as exc:
+        return True, str(exc)
+    except ClonerError:
+        return False, None
+    return True, None
+
+
 def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
     target = parent / folder_name(repo.name)
     if target.exists() or target.is_symlink() or _is_reparse_point(target):
@@ -952,8 +976,13 @@ def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
             print(_skip_message(target, "existing path is not a regular directory"))
             return "skipped"
         if dry_run:
-            url = repo.url if _remote_identity(repo.url) is not None else "(unsupported URL)"
-            print(f"PLAN  UPDATE? {url} -> {target} (eligibility not checked)")
+            checked, reason = _update_blocker(repo, target)
+            if reason is not None:
+                print(_skip_message(target, reason))
+                return "skipped"
+            note = "local checks passed; the remote is checked during execution" if checked \
+                else "eligibility not checked"
+            print(f"PLAN  UPDATE? {repo.url} -> {target} ({note})")
             return "planned"
         return _update_existing(repo, target)
     # Never allow local paths or executable Git remote helpers from API responses.
@@ -1156,6 +1185,7 @@ def _offer_batch_save(ui, config_path: Path, root: Path, protocol: str,
     save(export, Path(os.path.abspath(config_path)).parent / "batch.json")
 
 
+_LOCK_NAME = ".repo-cloner.lock"
 _STATUS_STATES = ("ok", "behind", "ahead", "diverged", "missing", "skip", "warn", "partial", "extra", "error")
 
 
@@ -1271,6 +1301,44 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
     return state, detail
 
 
+def _fetch_tracking(repo: Repository, target: Path) -> str | None:
+    """Refresh the upstream tracking ref exactly as update does, leaving the worktree alone.
+
+    Only repositories that pass the update checks are fetched; for the others the
+    status line already says why batch would skip them. Returns a note on failure.
+    """
+    if (not target.is_dir() or target.is_symlink() or _is_reparse_point(target)
+            or _remote_identity(repo.url) is None):
+        return None
+    failed = "fetch failed ({}); comparison uses the last fetch"
+    try:
+        temporary, hooks_path = _prepare_hooks(target)
+    except (OSError, ClonerError) as exc:
+        return failed.format(type(exc).__name__)
+    try:
+        initial = _snapshot(target, repo.url, hooks_path)
+        old_tracking_oid = _direct_ref_oid(target, initial.upstream.tracking_ref, hooks_path)
+        _git(
+            target,
+            ["fetch", "--no-tags", "--no-recurse-submodules", "--no-prune", "--refmap=", "--",
+             initial.upstream.remote, f"{initial.upstream.source_ref}:"],
+            hooks_path,
+        )
+        fetched_oid = _fetched_commit(target, hooks_path)
+        _assert_same(initial, _snapshot(target, repo.url, hooks_path))
+        _publish_tracking(target, initial.upstream.tracking_ref, old_tracking_oid, fetched_oid, hooks_path)
+    except _SkipUpdate:
+        return None
+    except ClonerError as exc:
+        return failed.format(exc)
+    finally:
+        try:
+            temporary.cleanup()
+        except OSError:
+            pass
+    return None
+
+
 def _find_repositories(folder: Path, depth: int) -> list[Path]:
     """Git worktrees under folder, looking at most depth levels down."""
     if depth <= 0:
@@ -1305,7 +1373,7 @@ def _unconfigured_work(target: Path) -> list[str]:
         return []
 
 
-def _report_top_level(root: Path, top_folders: set[str], counts: dict) -> None:
+def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit) -> None:
     """Report folders directly under the destination that no source uses."""
     try:
         children = sorted(root.iterdir())
@@ -1327,26 +1395,51 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict) -> None:
             local = f"; {len(inner)} with local-only work" if inner else ""
             detail = f"folder not used by this configuration ({len(found)} Git repositories inside{local})"
         counts["extra"] += 1
-        print(f"{'EXTRA':<8} {child.name} | {detail} | {child}", flush=True)
-        for repo, notes in inner:
-            name = "/".join(repo.relative_to(root).parts)
-            print(f"{'':<8} {name} | {'; '.join(notes)} | {repo}", flush=True)
+        emit("extra", child.name, detail, child,
+             [("/".join(repo.relative_to(root).parts), "; ".join(notes), repo) for repo, notes in inner])
 
 
 def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
-                   top_folders: set[str] | None = None) -> int:
-    """Compare the configuration with the disk without fetching or changing anything."""
+                   top_folders: set[str] | None = None, *, fetch: bool = False, json_out=None) -> int:
+    """Compare the configuration with the disk; changes nothing unless fetch is requested.
+
+    With json_out the report is written there as one JSON document instead of lines.
+    """
     counts = dict.fromkeys(_STATUS_STATES, 0)
-    print("Status: local check only (no fetch); ahead/behind use each repository's last fetch", flush=True)
+    entries = []
+
+    def emit(state: str, name: str, detail: str, path: Path, inside=()) -> None:
+        entry = {"state": state, "name": name, "detail": detail, "path": str(path)}
+        if inside:
+            entry["inside"] = [{"name": inner, "detail": notes, "path": str(where)}
+                               for inner, notes, where in inside]
+        entries.append(entry)
+        if json_out is None:
+            print(f"{state.upper():<8} {name} | {detail} | {path}", flush=True)
+            for inner, notes, where in inside:
+                print(f"{'':<8} {inner} | {notes} | {where}", flush=True)
+
+    print("Status: fetching each repository's upstream branch first; worktrees are not changed" if fetch
+          else "Status: local check only (no fetch); ahead/behind use each repository's last fetch", flush=True)
     targets = set()
     parents = {}
-    for repo, parent, label in tasks:
-        target = parent / repo.name
-        state, detail = _inspect(repo, target)
-        counts[state] += 1
-        print(f"{state.upper():<8} {label}/{repo.name} | {detail} | {target}", flush=True)
-        targets.add(_normalize_path(target))
-        parents.setdefault(_normalize_path(parent), (parent, label))
+    # Without a terminal nobody can answer a Git or SSH prompt during the fetch.
+    token = _unattended.set({}) if fetch and not _is_terminal(sys.stdin) else None
+    try:
+        for repo, parent, label in tasks:
+            target = parent / repo.name
+            note = _fetch_tracking(repo, target) if fetch else None
+            state, detail = _inspect(repo, target)
+            if note:
+                state = "warn" if state == "ok" else state
+                detail = f"{detail}; {note}"
+            counts[state] += 1
+            emit(state, f"{label}/{repo.name}", detail, target)
+            targets.add(_normalize_path(target))
+            parents.setdefault(_normalize_path(parent), (parent, label))
+    finally:
+        if token is not None:
+            _unattended.reset(token)
     # Report what is on disk next to configured repositories but not in the configuration.
     for parent, label in parents.values():
         try:
@@ -1364,18 +1457,33 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
             else:
                 continue
             counts[state] += 1
-            print(f"{state.upper():<8} {label}/{child.name} | {detail} | {child}", flush=True)
+            emit(state, f"{label}/{child.name}", detail, child)
+    top_level_checked = False
     if root is not None and top_folders is not None:
         if listing_failed:
             # A failed source's folder is unknown, so it could be misreported as EXTRA.
             print("Top-level check skipped: a listing failed, so the configured folders are incomplete",
                   flush=True)
         else:
-            _report_top_level(root, top_folders, counts)
+            _report_top_level(root, top_folders, counts, emit)
+            top_level_checked = True
     print("Summary: " + " ".join(f"{key}={value}" for key, value in counts.items())
           + f" listing_failed={listing_failed}", flush=True)
     in_sync = not listing_failed and all(value == 0 for key, value in counts.items() if key != "ok")
     print("In sync with the configuration." if in_sync else "Needs attention: see entries other than OK.", flush=True)
+    if json_out is not None:
+        document = {
+            "version": 1,
+            "destination": None if root is None else str(root),
+            "fetched": fetch,
+            "inSync": in_sync,
+            "listingFailed": listing_failed,
+            "topLevelChecked": top_level_checked,
+            "summary": counts,
+            "entries": entries,
+        }
+        json_out.write(json.dumps(document, ensure_ascii=False, indent=2) + "\n")
+        json_out.flush()
     return 0 if in_sync else 1
 
 
@@ -1614,6 +1722,42 @@ def _interactive_sources(sources: list[dict], selector=None, *, project_folders=
     return expanded, failed
 
 
+@contextmanager
+def _run_lock(root: Path):
+    """Keep two runs from changing the same destination at once (e.g. overlapping scheduled runs).
+
+    The operating system releases the lock when the process ends, so a crash leaves
+    nothing stale. Where locking is unavailable the run continues without it.
+    """
+    handle = None
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        handle = open(root / _LOCK_NAME, "a+b")
+    except OSError:
+        pass  # A destination that cannot be written fails with its own message during the run.
+    try:
+        if handle is not None:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise ClonerError(
+                        f"Another repo-cloner run is using {root}; wait for it to finish and run again"
+                    ) from None
+        yield
+    finally:
+        if handle is not None:
+            handle.close()
+
+
 def _run_with_progress(repo: Repository, parent: Path, dry_run: bool,
                        completed: int, total: int, label: str) -> str:
     started = time.monotonic()
@@ -1643,7 +1787,7 @@ def _run_with_progress(repo: Repository, parent: Path, dry_run: bool,
 
 def run(config_path: Path, dry_run: bool = False, destination: Path | None = None,
         *, interactive: bool = False, ui=None, config: dict | None = None, progress_ui=None,
-        status: bool = False) -> int:
+        status: bool = False, fetch: bool = False, json_out=None) -> int:
     interactive = interactive or ui is not None
     select = ui.select if ui is not None else _select_indices
     if config is None:
@@ -1767,7 +1911,7 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         tasks = [tasks[index] for index in selected]
         origins = [origins[index] for index in selected]
     if status:
-        return _status_report(tasks, counts["failed"], root, top_folders)
+        return _status_report(tasks, counts["failed"], root, top_folders, fetch=fetch, json_out=json_out)
     print(f"Targets: {len(tasks)} repositories", flush=True)
     preview = []
     print("# | Source / Repository | Action | Destination", flush=True)
@@ -1776,9 +1920,13 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         action = "UPDATE?" if target.is_dir() else "CLONE"
         if target.is_symlink() or _is_reparse_point(target) or (target.exists() and not target.is_dir()):
             action = "SKIP"
+        elif dry_run and action == "UPDATE?" and _update_blocker(repo, target)[1] is not None:
+            # Dry-run can afford the local checks; the reason follows on the repository's own line.
+            action = "SKIP"
         print(f"{index} | {label}/{repo.name} | {action} | {target}", flush=True)
         preview.append(f"{action} | {label}/{repo.name} -> {target}")
-    print("UPDATE? = eligibility will be checked during execution", flush=True)
+    print("UPDATE? = local checks passed; the remote is checked during execution" if dry_run
+          else "UPDATE? = eligibility will be checked during execution", flush=True)
     if ui is not None and tasks:
         confirmed = ui.confirm(preview, dry_run=dry_run)
         if not dry_run and not confirmed:
@@ -1793,6 +1941,13 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         if answer not in {"y", "yes"}:
             print("Cancelled. No repositories were changed.", flush=True)
             return 1 if counts["failed"] else 0
+    if dry_run or not tasks:
+        return _execute(tasks, counts, dry_run, interactive, progress_ui)
+    with _run_lock(root):
+        return _execute(tasks, counts, dry_run, interactive, progress_ui)
+
+
+def _execute(tasks: list, counts: dict, dry_run: bool, interactive: bool, progress_ui) -> int:
     if progress_ui is not None and tasks and not dry_run:
         from repo_cloner_progress import execute
 
@@ -1864,12 +2019,28 @@ def main() -> int:
     )
     modes.add_argument(
         "--status", action="store_true",
-        help="Compare a full sources configuration with local folders; read-only, no fetch",
+        help="Compare a full sources configuration with local folders; read-only unless --fetch is given",
+    )
+    parser.add_argument(
+        "--fetch", action="store_true",
+        help="With --status: fetch each repository's upstream branch first (worktrees are not changed)",
+    )
+    parser.add_argument(
+        "--json", action="store_true",
+        help="With --status: write the report to stdout as JSON; progress lines go to stderr",
     )
     args = parser.parse_args()
+    if (args.fetch or args.json) and not args.status:
+        parser.error("--fetch and --json require --status")
     try:
         if args.status:
-            return run(args.config, False, args.destination, status=True)
+            if not args.json:
+                return run(args.config, False, args.destination, status=True, fetch=args.fetch)
+            report = sys.stdout
+            # Keep stdout a single JSON document; everything else is progress.
+            with redirect_stdout(sys.stderr):
+                return run(args.config, False, args.destination, status=True, fetch=args.fetch,
+                           json_out=report)
         if not args.batch and not args.interactive:
             from repo_cloner_tui import TerminalUI
 

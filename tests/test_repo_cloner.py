@@ -1038,12 +1038,32 @@ class ExistingUpdateTests(unittest.TestCase):
         run.assert_not_called()
         temporary.assert_not_called()
 
-    def test_dry_run_existing_directory_has_no_git_or_temp_operation(self):
-        with patch.object(app.subprocess, "run") as run, \
+    def dry_run(self):
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            return app.clone(self.repo(), self.fixture.root, True)
+
+    def test_dry_run_existing_directory_runs_only_read_only_git(self):
+        with patch.object(app.subprocess, "run", wraps=app.subprocess.run) as run, \
                 patch.object(app.tempfile, "TemporaryDirectory") as temporary:
-            self.assertEqual(app.clone(self.repo(), self.fixture.root, True), "planned")
-        run.assert_not_called()
+            self.assertEqual(self.dry_run(), "planned")
+        self.assertTrue(run.call_args_list)
+        for call in run.call_args_list:
+            self.assertIn("--no-optional-locks", call.args[0])
+            self.assertNotIn("fetch", call.args[0])
         temporary.assert_not_called()
+        self.assertIn("local checks passed", self.output.getvalue())
+
+    def test_dry_run_reports_the_reason_an_update_would_be_skipped(self):
+        (self.fixture.target / "untracked.txt").write_text("local", encoding="utf-8")
+        self.assertEqual(self.dry_run(), "skipped")
+        self.assertIn("working tree or index has local changes", self.output.getvalue())
+
+    def test_dry_run_without_git_leaves_eligibility_unchecked(self):
+        with patch.object(app.shutil, "which", return_value=None), \
+                patch.object(app.subprocess, "run") as run:
+            self.assertEqual(self.dry_run(), "planned")
+        run.assert_not_called()
+        self.assertIn("eligibility not checked", self.output.getvalue())
 
     def test_dry_run_missing_target_does_not_create_parent(self):
         parent = self.fixture.root / "absent"
@@ -1416,7 +1436,7 @@ class DestinationSelectionTests(unittest.TestCase):
         self.assertEqual(app.run(self.config, True), 1)
         self.assertIn("planned=1 failed=1", self.output.getvalue())
 
-    def test_existing_preview_is_unverified_and_redacts_invalid_url(self):
+    def test_existing_preview_skips_and_redacts_invalid_url(self):
         target = self.root / "renamed"
         target.mkdir()
         with patch.object(app.subprocess, "run") as git, \
@@ -1424,11 +1444,10 @@ class DestinationSelectionTests(unittest.TestCase):
             self.assertEqual(app.clone(
                 app.Repository("renamed", "https://secret@example.com/repo.git"),
                 self.root, True,
-            ), "planned")
+            ), "skipped")
         git.assert_not_called()
         temporary.assert_not_called()
-        self.assertIn("UPDATE?", self.output.getvalue())
-        self.assertIn("eligibility not checked", self.output.getvalue())
+        self.assertIn("configured remote URL is not safely identifiable", self.output.getvalue())
         self.assertNotIn("secret", self.output.getvalue())
 
 

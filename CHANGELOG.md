@@ -13,6 +13,9 @@
 ### 추가
 
 - batch가 끝날 때 건너뛰거나 실패한 저장소를 사유·경로와 함께 `Needs attention` 아래에 다시 나열.
+- `--status --fetch`: 비교 전에 각 저장소의 upstream을 fetch. batch 갱신과 같은 검사를 거치며 작업 트리와 로컬 브랜치는 바꾸지 않음.
+- `--status --json`: 결과를 JSON 문서로 표준 출력에 기록(진행 줄은 표준 오류).
+- 같은 저장 경로에서 실행이 겹치지 않도록 실제 실행 중 `.repo-cloner.lock` 잠금을 사용. 이미 실행 중이면 오류로 종료.
 - `--status`가 EXTRA 저장소의 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash를 표시. EXTRA 폴더는 그런 저장소만 아래 줄에 따로 나열.
 
 ### 수정
@@ -21,6 +24,7 @@
 
 ### 변경
 
+- `--dry-run`이 기존 저장소의 로컬 상태를 읽어(Git 읽기 전용 명령, fetch 없음) 실행 때 건너뛸 사유가 있으면 `SKIP`과 사유를 표시하고 `skipped`로 집계. 지금까지는 모두 `UPDATE?`·`planned`였음. Git이 없으면 이전처럼 검사 없이 `UPDATE?`.
 - 표준 입력이 터미널이 아닌 batch(예약 작업, CI)는 Git·SSH가 입력을 기다리지 않고 실패. TUI와 같은 비대화형 설정(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, SSH `BatchMode=yes`·`StrictHostKeyChecking=yes`)을 적용. 처음 접속하는 호스트의 키를 SSH 설정으로 자동 수락하던 예약 실행은 키를 미리 등록해야 함.
 - 출력이 터미널이 아니면 1초마다 반복하던 진행 줄과 Git 전송 진행률을 출력하지 않음. 저장소마다 시작·결과 줄만 남음.
 - `--status`가 다른 로컬 브랜치에만 있는 push 안 한 커밋을 `AHEAD`로, stash를 `WARN`으로 표시. 지금까지는 이런 저장소가 `OK`로 표시됨. `SKIP` 저장소에도 같은 정보를 덧붙임.

@@ -345,13 +345,93 @@ class StatusTests(GitTestCase):
         self.assertEqual(result, "updated")
         self.assertFalse(sentinel.exists())
 
+    def test_fetch_sees_new_remote_commits_without_changing_the_worktree(self):
+        head = self.head()
+        self.fixture.push_change("remote only\n")
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        code, output = self.run_quiet(app.run, config, status=True, fetch=True)
+        self.assertEqual(code, 1)
+        self.assertIn("BEHIND", self.line(output, "target"))
+        self.assertEqual(self.head(), head)
+        # batch then fast-forwards from what was fetched.
+        result, _ = self.run_quiet(app.clone, app.Repository("target", str(self.fixture.remote)), self.team, False)
+        self.assertEqual(result, "updated")
+
+    def test_fetch_failure_is_a_warning_and_keeps_the_last_fetch(self):
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        real = app._git
+
+        def failing(target, args, *rest, **kwargs):
+            if args[0] == "fetch":
+                raise app.ClonerError("Git command failed (exit 128)")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=failing):
+            code, output = self.run_quiet(app.run, config, status=True, fetch=True)
+        self.assertEqual(code, 1)
+        line = self.line(output, "target")
+        self.assertTrue(line.startswith("WARN "))
+        self.assertIn("fetch failed (Git command failed (exit 128)); comparison uses the last fetch", line)
+
+    def test_fetch_leaves_a_repository_with_local_changes_alone(self):
+        (self.target / "scratch.txt").write_text("local\n", encoding="utf-8")
+        self.fixture.push_change("remote only\n")
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        code, output = self.run_quiet(app.run, config, status=True, fetch=True)
+        self.assertTrue(self.line(output, "target").startswith("SKIP "))
+        self.assertFalse((self.target / ".git" / "FETCH_HEAD").exists())
+
+    def test_json_report_is_one_document_with_every_entry(self):
+        extra = self.team / "side"
+        self.fixture.git(self.team, "init", str(extra))
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        report = io.StringIO()
+        code, _ = self.run_quiet(app.run, config, status=True, json_out=report)
+        document = json.loads(report.getvalue())
+        self.assertEqual(code, 1)
+        self.assertEqual(document["version"], 1)
+        self.assertFalse(document["inSync"])
+        self.assertFalse(document["fetched"])
+        self.assertEqual(document["summary"]["ok"], 1)
+        self.assertEqual(document["summary"]["extra"], 1)
+        states = {entry["name"]: entry for entry in document["entries"]}
+        self.assertEqual(states["team/target"]["state"], "ok")
+        self.assertEqual(states["team/target"]["path"], str(self.target))
+        self.assertEqual(states["team/side"]["state"], "extra")
+
+    def test_cli_json_keeps_stdout_for_the_document(self):
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("sys.argv", ["repo-cloner", "--status", "--json", "--config", str(config)]), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(app.main(), 0)
+        self.assertTrue(json.loads(stdout.getvalue())["inSync"])
+        self.assertIn("Summary:", stderr.getvalue())
+
+    def test_cli_fetch_and_json_require_status(self):
+        for flag in ("--fetch", "--json"):
+            with patch("sys.argv", ["repo-cloner", "--batch", flag]), redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as raised:
+                app.main()
+            self.assertEqual(raised.exception.code, 2)
+
     def test_cli_status_mode(self):
         with patch("sys.argv", ["repo-cloner", "--status", "--config", "batch.json"]), \
                 patch("repo_cloner_tui.TerminalUI") as ui, \
                 patch.object(app, "run", return_value=0) as run:
             self.assertEqual(app.main(), 0)
         ui.assert_not_called()
-        run.assert_called_once_with(Path("batch.json"), False, None, status=True)
+        run.assert_called_once_with(Path("batch.json"), False, None, status=True, fetch=False)
 
 
 class SubmoduleTests(GitTestCase):
