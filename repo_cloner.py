@@ -1402,7 +1402,8 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
     """Refresh the upstream tracking ref exactly as update does, leaving the worktree alone.
 
     Only repositories that pass the update checks are fetched; for the others the
-    status line already says why batch would skip them. Returns a note on failure.
+    status line already says why batch would skip them. With "fetchAll" the remote's
+    other branches and new tags follow, as in batch. Returns a note on failure.
     """
     if (not target.is_dir() or target.is_symlink() or _is_reparse_point(target)
             or _remote_identity(repo.url) is None):
@@ -1412,28 +1413,38 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
         temporary, hooks_path = _prepare_hooks(target)
     except (OSError, ClonerError) as exc:
         return failed.format(type(exc).__name__)
+    note: str | None = None
     try:
-        initial = _snapshot(target, repo.url, hooks_path, repo.untracked)
-        old_tracking_oid = _direct_ref_oid(target, initial.upstream.tracking_ref, hooks_path)
-        _git(
-            target,
-            ["fetch", "--no-tags", "--no-recurse-submodules", "--no-prune", "--refmap=", "--",
-             initial.upstream.remote, f"{initial.upstream.source_ref}:"],
-            hooks_path,
-        )
-        fetched_oid = _fetched_commit(target, hooks_path)
-        _assert_same(initial, _snapshot(target, repo.url, hooks_path, repo.untracked))
-        _publish_tracking(target, initial.upstream.tracking_ref, old_tracking_oid, fetched_oid, hooks_path)
-    except _SkipUpdate:
-        return None
-    except ClonerError as exc:
-        return failed.format(exc)
+        try:
+            initial = _snapshot(target, repo.url, hooks_path, repo.untracked)
+            old_tracking_oid = _direct_ref_oid(target, initial.upstream.tracking_ref, hooks_path)
+            _git(
+                target,
+                ["fetch", "--no-tags", "--no-recurse-submodules", "--no-prune", "--refmap=", "--",
+                 initial.upstream.remote, f"{initial.upstream.source_ref}:"],
+                hooks_path,
+            )
+            fetched_oid = _fetched_commit(target, hooks_path)
+            _assert_same(initial, _snapshot(target, repo.url, hooks_path, repo.untracked))
+            _publish_tracking(target, initial.upstream.tracking_ref, old_tracking_oid, fetched_oid, hooks_path)
+        except _SkipUpdate:
+            pass
+        except ClonerError as exc:
+            note = failed.format(exc)
+        try:
+            if note is None and repo.fetch_all:
+                # As in batch: also for a repository the update would skip, when its remote is the configured one.
+                remote = _upstream_remote(target, repo.url, hooks_path)
+                if remote is not None:
+                    _fetch_all(target, remote, hooks_path)
+        except ClonerError as exc:
+            note = failed.format(exc)
     finally:
         try:
             temporary.cleanup()
         except OSError:
             pass
-    return None
+    return note
 
 
 def _find_repositories(folder: Path, depth: int) -> list[Path]:

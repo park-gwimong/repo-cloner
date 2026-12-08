@@ -241,6 +241,7 @@ python repo_cloner.py --status --config batch.json
 `--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
 원격의 최신 커밋까지 비교하려면 `--fetch`를 더합니다. batch가 갱신할 때와 같은 방식으로 현재 브랜치의 upstream만 fetch하고 작업 트리와 로컬 브랜치는 바꾸지 않습니다.
 batch가 건너뛸 저장소(로컬 변경, URL 불일치 등)는 fetch하지 않습니다. fetch가 실패한 저장소는 `WARN`으로 표시하고 마지막 fetch 기준으로 비교합니다.
+`"fetchAll": true`인 저장소는 다른 원격 브랜치와 새 태그 정보도 받으며, 로컬 변경으로 건너뛰는 저장소도 원격 URL이 일치하면 받습니다([설정](docs/CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
 
 ```bash
 python repo_cloner.py --status --fetch --config batch.json
@@ -390,7 +391,7 @@ Git URL에는 비밀번호나 토큰을 넣지 않습니다. Bitbucket Cloud 토
 | `--batch` | 별도의 전체 source 설정 파일로 확인 입력 없이 일괄 실행 |
 | `--interactive`, `-i` | 별도의 전체 source 설정 파일로 기존 번호 입력 모드 실행 |
 | `--status` | 전체 source 설정과 로컬 폴더 비교. 읽기 전용, fetch 없음 |
-| `--fetch` | `--status`와 함께 사용. 비교 전에 각 저장소의 upstream을 fetch (작업 트리는 그대로) |
+| `--fetch` | `--status`와 함께 사용. 비교 전에 각 저장소의 upstream을 fetch (작업 트리는 그대로). `fetchAll`인 저장소는 모든 브랜치 정보도 받음 |
 | `--json` | `--status`와 함께 사용. 결과를 JSON으로 표준 출력에 기록 |
 | `--version` | 설치된 버전 출력. PC 간 버전 확인용 |
 | `--help` | 도움말 |

@@ -387,6 +387,61 @@ class StatusTests(GitTestCase):
         self.assertTrue(self.line(output, "target").startswith("SKIP "))
         self.assertFalse((self.target / ".git" / "FETCH_HEAD").exists())
 
+    def push_branch(self, name):
+        writer = self.fixture.writer
+        self.fixture.git(writer, "checkout", "-b", name)
+        self.fixture.git(writer, "commit", "--allow-empty", "-m", name)
+        self.fixture.git(writer, "push", "origin", name)
+        self.fixture.git(writer, "checkout", "main")
+
+    def tracking(self, name):
+        return self.fixture.git(self.target, "for-each-ref", f"refs/remotes/origin/{name}").stdout
+
+    def fetch_status(self, fetch=True, **extra):
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source(**extra)]}),
+                          encoding="utf-8")
+        return self.run_quiet(app.run, config, status=True, fetch=fetch)
+
+    def test_fetch_with_fetch_all_refreshes_other_branches(self):
+        head = self.head()
+        self.push_branch("side")
+        self.fetch_status()
+        self.assertEqual(self.tracking("side"), "")
+        code, output = self.fetch_status(fetchAll=True)
+        self.assertEqual(code, 0, output)
+        self.assertNotEqual(self.tracking("side"), "")
+        self.assertEqual(self.head(), head)
+        self.push_branch("side2")
+        self.fetch_status(fetch=False, fetchAll=True)
+        self.assertEqual(self.tracking("side2"), "")
+
+    def test_fetch_with_fetch_all_also_refreshes_a_repository_with_local_changes(self):
+        scratch = self.target / "scratch.txt"
+        scratch.write_text("local\n", encoding="utf-8")
+        self.push_branch("side")
+        code, output = self.fetch_status(fetchAll=True)
+        self.assertTrue(self.line(output, "target").startswith("SKIP "))
+        self.assertNotEqual(self.tracking("side"), "")
+        self.assertEqual(scratch.read_text(), "local\n")
+
+    def test_fetch_all_failure_in_status_is_a_warning(self):
+        real = app._git
+
+        def failing(target, args, *rest, **kwargs):
+            if args[:2] == ["fetch", "--prune"]:
+                raise app.ClonerError("boom")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=failing):
+            code, output = self.fetch_status(fetchAll=True)
+        self.assertEqual(code, 1)
+        line = self.line(output, "target")
+        self.assertTrue(line.startswith("WARN "), line)
+        self.assertIn("fetch failed (", line)
+        self.assertIn("boom", line)
+        self.assertIn("comparison uses the last fetch", line)
+
     def test_json_report_is_one_document_with_every_entry(self):
         extra = self.team / "side"
         self.fixture.git(self.team, "init", str(extra))
