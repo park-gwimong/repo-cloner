@@ -43,10 +43,11 @@ local-only 또는 diverged 커밋은 보존하고 `skipped`로 끝납니다.
 `FETCH_HEAD`와 해당 tracking metadata/OID는 새 원격 상태를 반영할 수 있습니다.
 작업 파일, index, 로컬 branch 커밋은 보호됩니다.
 
-`"fetchAll": true`인 저장소는 예외로, 위 단계가 끝난 뒤 `git fetch --prune --no-recurse-submodules -- <upstream 원격>`을
-한 번 더 실행합니다. 이 명령은 그 원격의 다른 tracking ref를 갱신·삭제하고 새 태그를 만듭니다. 작업 파일, index,
+`"fetchAll": true`인 저장소는 예외로, 위 단계가 끝난 뒤 `git fetch --prune --no-prune-tags --no-recurse-submodules -- <upstream 원격>`을
+한 번 더 실행합니다. 이 명령은 현재 브랜치의 것을 포함해 그 원격의 모든 tracking ref를 원격 상태로 갱신·삭제하고(비교·교환 없이) 새 태그를 만듭니다. 작업 파일, index,
 로컬 branch, 이미 있는 태그는 바꾸지 않습니다. 작업 트리 상태 때문에 건너뛴 저장소에서도 실행하지만, upstream 원격의
-URL이 위 기준으로 일치할 때만 실행합니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+URL이 위 기준으로 일치하는지 실행 직전에 다시 확인합니다. 그 원격의 fetch refspec 중 `refs/remotes/` 밖에 쓰는 것이 있으면
+로컬 branch나 태그가 바뀔 수 있으므로 실행하지 않고 `failed`로 끝냅니다. 태그 정리(`pruneTags`) 설정은 무시합니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
 갱신 명령은 저장된 hook 설정을 바꾸지 않고 작업 트리 밖의 빈 임시 hook 디렉터리를
 사용합니다. 기존 저장소에 실행하는 모든 Git 명령(update와 `--status` 검사)은 `-c core.fsmonitor=false`로
 저장소 설정에 적힌 fsmonitor 명령도 실행하지 않습니다. 단, Git LFS 같은 파일 필터(`filter.<이름>.clean`)는

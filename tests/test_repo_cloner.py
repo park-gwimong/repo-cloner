@@ -545,6 +545,41 @@ class ExistingUpdateTests(unittest.TestCase):
                 self.update_all()
         self.assertEqual(self.fixture.target_head(), self.fixture.remote_head())
 
+    def test_fetch_all_keeps_local_tags_when_tag_pruning_is_configured(self):
+        target = self.fixture.target
+        self.fixture.git(target, "tag", "mine")
+        for number, key in enumerate(("fetch.pruneTags", "remote.origin.pruneTags")):
+            self.fixture.git(target, "config", key, "true")
+            self.push_branch(f"side{number}")
+            self.assertEqual(self.update_all(), "unchanged")
+            self.assertEqual(self.refs("refs/tags"), ["refs/tags/mine"])
+            self.assertEqual(self.refs(f"refs/remotes/origin/side{number}"), [f"refs/remotes/origin/side{number}"])
+            self.fixture.git(target, "config", "--unset", key)
+
+    def test_fetch_all_refuses_a_remote_whose_refspecs_write_outside_tracking_refs(self):
+        target = self.fixture.target
+        self.fixture.git(target, "tag", "mine")
+        self.fixture.git(target, "branch", "rel/mine")
+        kept = self.fixture.git(target, "rev-parse", "rel/mine").stdout
+        self.push_branch("side")
+        for spec in ("+refs/tags/*:refs/tags/*", "+refs/heads/rel/*:refs/heads/rel/*"):
+            self.fixture.git(target, "config", "--add", "remote.origin.fetch", spec)
+            with self.assertRaisesRegex(app.ClonerError, r"writes outside refs/remotes/"):
+                self.update_all()
+            self.assertEqual(self.refs("refs/tags"), ["refs/tags/mine"])
+            self.assertEqual(self.fixture.git(target, "rev-parse", "rel/mine").stdout, kept)
+            self.assertEqual(self.refs("refs/remotes/origin/side"), [])
+            self.fixture.git(target, "config", "--unset", "remote.origin.fetch", spec.replace("+", r"\+").replace("*", r"\*"))
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.refs("refs/remotes/origin/side"), ["refs/remotes/origin/side"])
+
+    def test_fetch_all_checks_the_remote_again_right_before_fetching(self):
+        self.push_branch("side")
+        with patch.object(app, "_upstream_remote", return_value=None) as verify:
+            self.assertEqual(self.update_all(), "unchanged")
+        verify.assert_called_once()
+        self.assertEqual(self.refs("refs/remotes/origin/side"), [])
+
     def test_url_mismatch_names_the_url_this_clone_uses(self):
         other = app.Repository("target", str(self.fixture.remote) + "-other")
         with patch.object(app, "_remote_identity", side_effect=self.local_identity):

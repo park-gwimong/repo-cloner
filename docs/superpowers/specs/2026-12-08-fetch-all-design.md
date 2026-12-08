@@ -25,7 +25,8 @@
 
 - 설정: `"fetchAll": true`. `submodules`, `allowUntracked`와 같은 방식으로 최상위와 source에 둘 수 있고 source 값이 우선.
   불리언이 아니면 설정 오류. 기본값 `false`. batch·`-i`·TUI 모두 같은 경로로 적용된다.
-- 명령: `git fetch --prune --no-recurse-submodules -- <upstream 원격>`. 원격에 설정된 fetch refspec을 그대로 쓴다.
+- 명령: `git fetch --prune --no-prune-tags --no-recurse-submodules -- <upstream 원격>`. (리뷰 뒤 보강: 태그 정리 설정 무시,
+  `refs/remotes/` 밖에 쓰는 refspec이 있으면 실행하지 않고 `failed`, 실행 직전에 원격 URL을 다시 검증.) 원격에 설정된 fetch refspec을 그대로 쓴다.
   태그는 Git 기본 동작(받은 커밋을 가리키는 새 태그만 받음)에 맡긴다. `--tags`를 쓰지 않는 이유: 원격에서 옮겨진
   태그가 있으면 Git이 덮어쓰기를 거부하며 fetch 전체를 실패로 끝내기 때문이다. 기존 로컬 태그는 바꾸거나 지우지 않는다.
   다른 갱신 명령과 같은 임시 hook 디렉터리와 `core.fsmonitor=false`를 쓴다.

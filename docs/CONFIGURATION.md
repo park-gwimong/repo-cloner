@@ -167,15 +167,19 @@ source에 `"destination"`을 지정하면 그 source의 저장소를 `<최상위
 
 기본값에서는 기존 저장소의 현재 브랜치 upstream 하나만 받습니다. 다른 브랜치의 새 커밋, 새 브랜치, 새 태그,
 원격에서 지워진 브랜치는 로컬에 반영되지 않습니다. `"fetchAll": true`이면 현재 브랜치 단계가 끝난 뒤
-`git fetch --prune --no-recurse-submodules -- <upstream 원격>`을 한 번 더 실행합니다.
+`git fetch --prune --no-prune-tags --no-recurse-submodules -- <upstream 원격>`을 한 번 더 실행합니다.
 
 - 받는 것: 그 원격에 설정된 fetch refspec의 모든 원격 추적 브랜치(`origin/*`)와, 받은 커밋을 가리키는 새 태그.
-  원격에서 지워진 브랜치의 추적 ref는 정리합니다.
+  원격에서 지워진 브랜치의 추적 ref는 정리합니다. 현재 브랜치의 추적 ref(`origin/<현재 브랜치>`)도 건너뛴 저장소를 포함해 원격 상태를 따라갑니다.
 - 바꾸지 않는 것: 작업 파일, index, stash, 로컬 브랜치, 이미 있는 로컬 태그. 로컬 브랜치는 지금처럼 현재 브랜치만
   fast-forward합니다. 다른 로컬 브랜치는 체크아웃한 뒤 직접 당겨야 합니다. 원격에서 태그가 다른 커밋으로 옮겨져도 로컬 태그는 그대로입니다.
 - 로컬 변경·진행 중 Git 작업·push 안 한 커밋 때문에 `SKIP`된 저장소에서도 받습니다(작업 트리를 건드리지 않으므로).
   원격 URL이 다르거나, HEAD가 detached이거나, upstream이 없거나, Git worktree가 아니면 받지 않습니다.
 - 이 단계가 실패하면 해당 저장소를 `failed`로 집계합니다. 이미 끝난 fast-forward는 되돌리지 않습니다.
+- 그 원격의 fetch refspec 중 `refs/remotes/` 밖(`refs/heads/*`, `refs/tags/*` 등)에 쓰는 것이 하나라도 있으면 실행하지 않고
+  `failed`로 끝납니다. 그런 설정에서는 이 fetch가 로컬 브랜치나 태그를 덮어쓰거나 지울 수 있기 때문입니다.
+  `fetch.pruneTags`·`remote.<이름>.pruneTags` 설정은 무시하므로 로컬에만 있는 태그는 지워지지 않습니다.
+- `remote.<이름>.tagOpt`가 `--tags`이면 Git이 모든 태그를 받으려 하고, 원격에서 옮겨진 태그가 있으면 덮어쓰기를 거부하며 이 단계가 실패합니다(로컬 태그는 그대로).
 - `--dry-run`과 `--fetch` 없는 `--status`는 아무것도 받지 않습니다. `--status --fetch`는 이 설정이 켜진 저장소에서 같은 fetch를 실행합니다.
 - 새로 clone하는 저장소는 원래 모든 브랜치와 태그를 받으므로 차이가 없습니다.
 

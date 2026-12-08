@@ -574,8 +574,17 @@ def _upstream_remote(target: Path, expected_url: str, hooks_path: Path | None) -
 
 def _fetch_all(target: Path, remote: str, hooks_path: Path | None) -> None:
     """Refresh every tracking ref the remote's own refspecs name; local branches and existing tags stay."""
+    for spec in _config_values(target, f"remote.{remote}.fetch", hooks_path):
+        # A refspec that writes to refs/heads or refs/tags would let this fetch replace or prune local work.
+        destination = spec.partition(":")[2]
+        if not spec.startswith("^") and destination and not destination.startswith("refs/remotes/"):
+            raise ClonerError(
+                f"Fetch of all branches not run: a fetch refspec of remote {remote} writes outside "
+                f"refs/remotes/ ({spec}); the current branch step is unaffected")
     try:
-        _git(target, ["fetch", "--prune", "--no-recurse-submodules", "--", remote], hooks_path)
+        # --no-prune-tags: fetch.pruneTags or remote.<name>.pruneTags would delete local-only tags.
+        _git(target, ["fetch", "--prune", "--no-prune-tags", "--no-recurse-submodules", "--", remote],
+             hooks_path)
     except ClonerError as exc:
         raise ClonerError(
             f"Fetch of all branches failed; the current branch step is unaffected ({exc})") from None
@@ -707,7 +716,6 @@ def _update_existing(repo: Repository, target: Path) -> str:
     message: str | None = None
     operation_error: BaseException | None = None
     cleanup_error: BaseException | None = None
-    initial: _UpdateSnapshot | None = None
     try:
         try:
             initial = _snapshot(target, repo.url, hooks_path, repo.untracked)
@@ -794,8 +802,8 @@ def _update_existing(repo: Repository, target: Path) -> str:
         if operation_error is None and repo.fetch_all:
             # A separate step after the checked update; it never touches the worktree or local branches.
             try:
-                remote = (initial.upstream.remote if initial is not None
-                          else _upstream_remote(target, repo.url, hooks_path))
+                # Verified again here: the checked step may have ended because the remote changed.
+                remote = _upstream_remote(target, repo.url, hooks_path)
                 if remote is not None:
                     _fetch_all(target, remote, hooks_path)
             except BaseException as exc:

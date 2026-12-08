@@ -80,7 +80,8 @@ Admin이나 Write를 선택해도 Read가 자동으로 포함되지 않습니다
 | `SKIP (HEAD is detached or unborn)` / `SKIP (missing or ambiguous upstream ...)` | 원격 추적 브랜치로 `git switch`하거나 `git branch --set-upstream-to` |
 | `SKIP (working tree or index has local changes)`인데 untracked 파일뿐임 | 파일을 커밋·삭제·`.gitignore`에 추가하거나, 설정에 `"allowUntracked": true` ([설정](CONFIGURATION.md#untracked-파일이-있는-저장소-갱신-allowuntracked)) |
 | `SKIP (Git refused the fast-forward; an untracked file is probably in the way)` | 원격이 추가한 파일과 같은 경로에 untracked 파일이 있음. 그 파일을 옮기거나 지운 뒤 다시 실행 |
-| `Fetch of all branches failed; the current branch step is unaffected (...)` | `"fetchAll": true`의 추가 fetch가 실패함(네트워크·인증 등). 현재 브랜치 갱신 결과는 그대로. 원인을 해결하고 다시 실행하거나 해당 저장소에서 `git fetch --prune`으로 확인 |
+| `Fetch of all branches failed; the current branch step is unaffected (...)` | `"fetchAll": true`의 추가 fetch가 실패함(네트워크·인증 등). `remote.<이름>.tagOpt`가 `--tags`이고 원격에서 옮겨진 태그가 있을 때도 발생(`git config --get remote.origin.tagOpt`로 확인). 현재 브랜치 갱신 결과는 그대로. 원인을 해결하고 다시 실행하거나 해당 저장소에서 `git fetch --prune`으로 확인 |
+| `Fetch of all branches not run: a fetch refspec of remote ... writes outside refs/remotes/ (...)` | 그 원격에 로컬 브랜치나 태그로 직접 받는 refspec이 있어 `fetchAll`을 실행하지 않음. 표시된 refspec을 `git config --unset`으로 지우거나, 그 source에 `"fetchAll": false` |
 | `WARN (submodules not initialized ...)` | batch를 실행하거나 `git submodule update --init --recursive` |
 | `WARN (uses Git LFS but git-lfs is not installed ...)` | git-lfs 설치 후 `git lfs install`, 해당 저장소에서 `git lfs pull` |
 | `EXTRA` | 필요한 저장소면 batch 설정에 추가하고, 아니면 직접 정리. 이 도구는 지우지 않음. 최상위 폴더가 EXTRA면 예전 layout·source 이름으로 받은 폴더인지 확인. `uncommitted changes`·`unpushed commit(s)`·stash가 함께 나오면 이 PC에만 있는 작업이므로 PC를 옮기기 전에 push하거나 옮겨 둠 |
