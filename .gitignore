@@ -17,3 +17,5 @@ dist/
 .env
 /.gjc/
 /.idea/
+/reports/
+/research_notes/
