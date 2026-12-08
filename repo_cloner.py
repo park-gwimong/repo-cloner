@@ -125,6 +125,8 @@ class Repository:
     submodules: bool = field(default=False, compare=False)
     # Update even when untracked files exist ("allowUntracked": true).
     untracked: bool = field(default=False, compare=False)
+    # Also fetch every branch and new tag of the upstream remote ("fetchAll": true).
+    fetch_all: bool = field(default=False, compare=False)
     # GitHub repository flags used by skipArchived / skipForks.
     archived: bool = field(default=False, compare=False)
     fork: bool = field(default=False, compare=False)
@@ -533,9 +535,8 @@ def _read_upstream(target: Path, branch_ref: str, expected_url: str, hooks_path:
     return _Upstream(remote, source_ref, tracking_ref, raw_urls[0], effective_url)
 
 
-def _snapshot(target: Path, expected_url: str, hooks_path: Path,
-              allow_untracked: bool = False) -> _UpdateSnapshot:
-    target_abs = Path(os.path.abspath(os.fspath(target)))
+def _current_branch(target_abs: Path, hooks_path: Path | None) -> str:
+    """The checked-out branch ref of a worktree whose root is target_abs."""
     marker = target_abs / ".git"
     if not _present(marker):
         raise _SkipUpdate("directory is not a Git worktree")
@@ -559,6 +560,31 @@ def _snapshot(target: Path, expected_url: str, hooks_path: Path,
     )
     if branch_ref is None or not _safe_ref(branch_ref, _REF_RE):
         raise _SkipUpdate("HEAD is detached or unborn")
+    return branch_ref
+
+
+def _upstream_remote(target: Path, expected_url: str, hooks_path: Path | None) -> str | None:
+    """The current branch's upstream remote when its URL is the configured one, whatever the worktree state."""
+    target_abs = Path(os.path.abspath(os.fspath(target)))
+    try:
+        return _read_upstream(target_abs, _current_branch(target_abs, hooks_path), expected_url, hooks_path).remote
+    except _SkipUpdate:
+        return None
+
+
+def _fetch_all(target: Path, remote: str, hooks_path: Path | None) -> None:
+    """Refresh every tracking ref the remote's own refspecs name; local branches and existing tags stay."""
+    try:
+        _git(target, ["fetch", "--prune", "--no-recurse-submodules", "--", remote], hooks_path)
+    except ClonerError as exc:
+        raise ClonerError(
+            f"Fetch of all branches failed; the current branch step is unaffected ({exc})") from None
+
+
+def _snapshot(target: Path, expected_url: str, hooks_path: Path,
+              allow_untracked: bool = False) -> _UpdateSnapshot:
+    target_abs = Path(os.path.abspath(os.fspath(target)))
+    branch_ref = _current_branch(target_abs, hooks_path)
     head_oid = _oid(target_abs, "HEAD", hooks_path, optional=True)
     if head_oid is None:
         raise _SkipUpdate("HEAD has no commit")
@@ -681,6 +707,7 @@ def _update_existing(repo: Repository, target: Path) -> str:
     message: str | None = None
     operation_error: BaseException | None = None
     cleanup_error: BaseException | None = None
+    initial: _UpdateSnapshot | None = None
     try:
         try:
             initial = _snapshot(target, repo.url, hooks_path, repo.untracked)
@@ -764,6 +791,15 @@ def _update_existing(repo: Repository, target: Path) -> str:
             message = _skip_message(target, str(exc))
         except BaseException as exc:
             operation_error = exc
+        if operation_error is None and repo.fetch_all:
+            # A separate step after the checked update; it never touches the worktree or local branches.
+            try:
+                remote = (initial.upstream.remote if initial is not None
+                          else _upstream_remote(target, repo.url, hooks_path))
+                if remote is not None:
+                    _fetch_all(target, remote, hooks_path)
+            except BaseException as exc:
+                operation_error = exc
     finally:
         try:
             temporary.cleanup()
@@ -1901,6 +1937,7 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
     project_layout = layout == "project" and ui is None
     default_submodules = _flag(config, "submodules")
     default_untracked = _flag(config, "allowUntracked")
+    default_fetch_all = _flag(config, "fetchAll")
     jobs = config.get("jobs", 1)
     if isinstance(jobs, bool) or not isinstance(jobs, int) or not 1 <= jobs <= _MAX_JOBS:
         raise ClonerError(f"jobs must be a whole number from 1 to {_MAX_JOBS}")
@@ -1922,6 +1959,7 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         source = _with_credentials(source, default_credentials, base_dir, credential_cache)
         _flag(source, "submodules", default_submodules)
         _flag(source, "allowUntracked", default_untracked)
+        _flag(source, "fetchAll", default_fetch_all)
         _affiliation(source)
         if _source_destination(source, base_dir) is not None and ui is not None:
             raise ClonerError("source destination is only supported in batch and -i")
@@ -2018,6 +2056,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
                     repo = _replace(repo, submodules=True)
                 if source.get("allowUntracked", default_untracked):
                     repo = _replace(repo, untracked=True)
+                if source.get("fetchAll", default_fetch_all):
+                    repo = _replace(repo, fetch_all=True)
                 tasks.append((repo, parent, label))
                 origins.append(index - 1)
             except (ClonerError, OSError) as exc:

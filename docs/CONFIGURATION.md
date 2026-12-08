@@ -7,7 +7,7 @@
 | 구분 | TUI (기본) | batch / 번호 입력 모드 |
 | --- | --- | --- |
 | 권장 파일 | repositories.json | batch.json |
-| 최상위 필드 | username, token만 허용 | credentials, destination, protocol, layout, submodules, allowUntracked, jobs, sources |
+| 최상위 필드 | username, token만 허용 | credentials, destination, protocol, layout, submodules, allowUntracked, fetchAll, jobs, sources |
 | 인증 위치 | 최상위 | 참조한 인증 파일 또는 sources의 각 항목 |
 | 작업 대상·경로 | TUI에서 입력·선택 | 파일에서 읽음 |
 | 저장·파일 병합 | 선택하면 batch 파일로 저장 | `credentials`로 지정한 인증 파일만 읽음 |
@@ -34,6 +34,7 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | `protocol` | `ssh` 또는 `https` / `ssh` | API provider의 clone URL 형식 |
 | `submodules` | `true` / `false` / `false` | 서브모듈 초기화 기본값. source별 `submodules`가 우선 |
 | `allowUntracked` | `true` / `false` / `false` | untracked 파일만 있는 저장소도 갱신. source별 값이 우선 ([아래](#untracked-파일이-있는-저장소-갱신-allowuntracked)) |
+| `fetchAll` | `true` / `false` / `false` | 기존 저장소에서 모든 원격 브랜치와 새 태그 정보도 받음. source별 값이 우선 ([아래](#모든-브랜치태그-정보-받기-fetchall)) |
 | `jobs` | 정수 1~16 / `1` | 동시에 처리할 저장소 수. 2 이상이면 Git이 입력을 묻지 않음 ([batch 가이드](BATCH.md#동시에-여러-저장소-처리-jobs)) |
 | `layout` | `source` 또는 `project` / `source` | 저장 폴더 규칙. `project`는 TUI와 같은 경로 ([batch 가이드](BATCH.md#tui와-같은-경로-쓰기-layout-project)) |
 | `sources` | 비어 있지 않은 객체 배열 / 필수 | 순서대로 실행할 연결 및 대상 |
@@ -50,6 +51,7 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | `credentials` | 선택 문자열 | 이 source만 쓸 인증 파일 경로. 최상위 credentials보다 우선 |
 | `submodules` | 선택 `true`/`false` | 이 source의 서브모듈 초기화 여부. 최상위 값보다 우선 |
 | `allowUntracked` | 선택 `true`/`false` | 이 source의 untracked 허용 여부. 최상위 값보다 우선 |
+| `fetchAll` | 선택 `true`/`false` | 이 source의 모든 브랜치·태그 정보 수신 여부. 최상위 값보다 우선 |
 | `skipArchived` | 선택 `true`/`false` / `false` | GitHub·GitLab 전용. 보관(archived)된 저장소 제외 |
 | `skipForks` | 선택 `true`/`false` / `false` | GitHub·GitLab 전용. fork한 저장소 제외 |
 | `token` | 선택 문자열 | 실제 API 토큰. 환경변수 이름이 아님 |
@@ -160,6 +162,25 @@ source에 `"destination"`을 지정하면 그 source의 저장소를 `<최상위
 원격의 새 커밋이 같은 경로에 파일을 추가하면 Git이 덮어쓰기를 거부하므로 그 저장소는 아무것도 바꾸지 않고
 `SKIP (Git refused the fast-forward; an untracked file is probably in the way)`로 끝납니다.
 `.gitignore`에 있는 파일은 원래부터 검사 대상이 아닙니다. `--status`는 이런 저장소를 `WARN (untracked files exist only on this PC)`로 표시합니다.
+
+## 모든 브랜치·태그 정보 받기 (`fetchAll`)
+
+기본값에서는 기존 저장소의 현재 브랜치 upstream 하나만 받습니다. 다른 브랜치의 새 커밋, 새 브랜치, 새 태그,
+원격에서 지워진 브랜치는 로컬에 반영되지 않습니다. `"fetchAll": true`이면 현재 브랜치 단계가 끝난 뒤
+`git fetch --prune --no-recurse-submodules -- <upstream 원격>`을 한 번 더 실행합니다.
+
+- 받는 것: 그 원격에 설정된 fetch refspec의 모든 원격 추적 브랜치(`origin/*`)와, 받은 커밋을 가리키는 새 태그.
+  원격에서 지워진 브랜치의 추적 ref는 정리합니다.
+- 바꾸지 않는 것: 작업 파일, index, stash, 로컬 브랜치, 이미 있는 로컬 태그. 로컬 브랜치는 지금처럼 현재 브랜치만
+  fast-forward합니다. 다른 로컬 브랜치는 체크아웃한 뒤 직접 당겨야 합니다. 원격에서 태그가 다른 커밋으로 옮겨져도 로컬 태그는 그대로입니다.
+- 로컬 변경·진행 중 Git 작업·push 안 한 커밋 때문에 `SKIP`된 저장소에서도 받습니다(작업 트리를 건드리지 않으므로).
+  원격 URL이 다르거나, HEAD가 detached이거나, upstream이 없거나, Git worktree가 아니면 받지 않습니다.
+- 이 단계가 실패하면 해당 저장소를 `failed`로 집계합니다. 이미 끝난 fast-forward는 되돌리지 않습니다.
+- `--dry-run`과 `--fetch` 없는 `--status`는 아무것도 받지 않습니다. `--status --fetch`는 이 설정이 켜진 저장소에서 같은 fetch를 실행합니다.
+- 새로 clone하는 저장소는 원래 모든 브랜치와 태그를 받으므로 차이가 없습니다.
+
+추적 ref가 정리되면, 원격에서 지워진 브랜치(예: squash merge 뒤 삭제된 브랜치)에만 있던 로컬 커밋이 `--status`에서
+push 안 한 커밋(`AHEAD`)으로 나타날 수 있습니다. 그 커밋은 실제로 어느 원격 브랜치에도 없으므로, 필요 없으면 로컬 브랜치를 지우세요.
 
 ## 서브모듈과 Git LFS
 

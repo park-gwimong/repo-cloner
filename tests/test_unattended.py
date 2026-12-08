@@ -131,6 +131,28 @@ class UnattendedBatchTests(GitTestCase):
             with self.assertRaises(app.ClonerError):
                 self.run_config(**bad)
 
+    def test_fetch_all_is_read_from_the_configuration(self):
+        self.batch(tty=False)
+        target, writer = self.team / "target", self.fixture.writer
+        self.fixture.git(writer, "checkout", "-b", "side")
+        self.fixture.git(writer, "commit", "--allow-empty", "-m", "side")
+        self.fixture.git(writer, "push", "origin", "side")
+
+        def side():
+            return self.fixture.git(target, "for-each-ref", "refs/remotes/origin/side").stdout
+
+        self.run_config()
+        self.assertEqual(side(), "")
+        self.run_config(fetchAll=True, source={"fetchAll": False})
+        self.assertEqual(side(), "")
+        code, output = self.run_config(source={"fetchAll": True})
+        self.assertEqual(code, 0, output)
+        self.assertIn("unchanged=1", output)
+        self.assertNotEqual(side(), "")
+        for bad in ({"fetchAll": "yes"}, {"source": {"fetchAll": 1}}):
+            with self.assertRaises(app.ClonerError):
+                self.run_config(**bad)
+
     def test_jobs_process_repositories_side_by_side_with_the_same_results(self):
         names = ("one", "two", "three", "four")
         code, output, calls = self.batch(names, tty=True, jobs=3)

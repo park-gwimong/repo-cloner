@@ -441,6 +441,110 @@ class ExistingUpdateTests(unittest.TestCase):
         self.assertEqual(self.fixture.target_head(), head)
         self.assertEqual(mine.read_text(), "mine\n")
 
+    def update_all(self):
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            return app.clone(replace(self.repo(), fetch_all=True), self.fixture.root, False)
+
+    def refs(self, *patterns: str) -> list[str]:
+        return self.fixture.git(
+            self.fixture.target, "for-each-ref", "--format=%(refname)", *patterns).stdout.split()
+
+    def push_branch(self, name: str):
+        writer = self.fixture.writer
+        self.fixture.git(writer, "checkout", "-b", name)
+        (writer / f"{name}.txt").write_text(f"{name}\n", encoding="utf-8")
+        self.fixture.git(writer, "add", f"{name}.txt")
+        self.fixture.git(writer, "commit", "-m", name)
+        self.fixture.git(writer, "push", "origin", name)
+        self.fixture.git(writer, "checkout", "main")
+
+    def test_fetch_all_receives_new_branches_and_tags(self):
+        self.push_branch("side")
+        self.fixture.git(self.fixture.writer, "tag", "v1", "side")
+        self.fixture.git(self.fixture.writer, "push", "origin", "v1")
+        self.assertEqual(self.update(), "unchanged")
+        self.assertEqual(self.refs("refs/remotes/origin/side", "refs/tags"), [])
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.refs("refs/remotes/origin/side", "refs/tags"),
+                         ["refs/remotes/origin/side", "refs/tags/v1"])
+        self.assertEqual(self.refs("refs/heads"), ["refs/heads/main"])
+
+    def test_fetch_all_prunes_a_deleted_branch_but_keeps_the_local_one(self):
+        self.push_branch("side")
+        self.update_all()
+        self.fixture.git(self.fixture.target, "branch", "side", "origin/side")
+        kept = self.fixture.git(self.fixture.target, "rev-parse", "side").stdout
+        self.fixture.git(self.fixture.writer, "push", "origin", "--delete", "side")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.refs("refs/remotes/origin/side"), [])
+        self.assertEqual(self.fixture.git(self.fixture.target, "rev-parse", "side").stdout, kept)
+
+    def test_fetch_all_runs_after_an_update_and_for_local_changes_or_ahead(self):
+        self.fixture.push_change("two\n")
+        self.push_branch("side")
+        self.assertEqual(self.update_all(), "updated")
+        self.assertEqual(self.fixture.target_head(), self.fixture.remote_head())
+        self.assertEqual(self.refs("refs/remotes/origin/side"), ["refs/remotes/origin/side"])
+
+        (self.fixture.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        self.push_branch("b")
+        self.assertEqual(self.update_all(), "skipped")
+        self.assertEqual(self.refs("refs/remotes/origin/b"), ["refs/remotes/origin/b"])
+        self.assertEqual((self.fixture.target / "file.txt").read_text(), "edited\n")
+
+        self.fixture.git(self.fixture.target, "commit", "-am", "local")
+        local_head = self.fixture.target_head()
+        self.push_branch("c")
+        self.assertEqual(self.update_all(), "skipped")
+        self.assertEqual(self.refs("refs/remotes/origin/c"), ["refs/remotes/origin/c"])
+        self.assertEqual(self.fixture.target_head(), local_head)
+
+    def test_fetch_all_keeps_a_local_tag_the_remote_moved(self):
+        self.push_branch("side")
+        self.fixture.git(self.fixture.writer, "tag", "v1", "side")
+        self.fixture.git(self.fixture.writer, "push", "origin", "v1")
+        self.update_all()
+        original = self.fixture.git(self.fixture.target, "rev-parse", "v1").stdout
+        self.fixture.git(self.fixture.writer, "tag", "-f", "v1", "main")
+        self.fixture.git(self.fixture.writer, "push", "-f", "origin", "v1")
+        self.push_branch("later")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.fixture.git(self.fixture.target, "rev-parse", "v1").stdout, original)
+        self.assertEqual(self.refs("refs/remotes/origin/later"), ["refs/remotes/origin/later"])
+
+    def test_fetch_all_is_not_run_for_a_mismatched_url_or_detached_head(self):
+        self.push_branch("side")
+        self.fixture.git(self.fixture.target, "config", "remote.origin.url", str(self.fixture.root / "other.git"))
+        self.assertEqual(self.update_all(), "skipped")
+        self.assertFalse((self.fixture.target / ".git" / "FETCH_HEAD").exists())
+        self.fixture.git(self.fixture.target, "config", "remote.origin.url", str(self.fixture.remote))
+        self.fixture.git(self.fixture.target, "checkout", "--detach")
+        self.assertEqual(self.update_all(), "skipped")
+        self.assertEqual(self.refs("refs/remotes/origin/side"), [])
+
+    def test_fetch_all_follows_the_configured_refspec_of_a_single_branch_clone(self):
+        self.fixture.git(self.fixture.target, "config", "remote.origin.fetch",
+                         "+refs/heads/main:refs/remotes/origin/main")
+        self.push_branch("side")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.refs("refs/remotes/origin/side"), [])
+
+    def test_fetch_all_failure_fails_the_repository_after_the_fast_forward(self):
+        self.fixture.push_change("two\n")
+        real = app._git
+
+        def failing(target, args, *rest, **kwargs):
+            if args[:2] == ["fetch", "--prune"]:
+                raise app.ClonerError("boom")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=failing):
+            with self.assertRaisesRegex(
+                    app.ClonerError,
+                    r"Fetch of all branches failed; the current branch step is unaffected \(boom\)"):
+                self.update_all()
+        self.assertEqual(self.fixture.target_head(), self.fixture.remote_head())
+
     def test_url_mismatch_names_the_url_this_clone_uses(self):
         other = app.Repository("target", str(self.fixture.remote) + "-other")
         with patch.object(app, "_remote_identity", side_effect=self.local_identity):

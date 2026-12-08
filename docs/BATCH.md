@@ -301,6 +301,7 @@ Git이 실행 계정의 PATH에 있어야 하며 그 계정의 SSH 키·Git Cred
 같은 설정으로 다시 실행하면 기존 경로를 검사합니다. clone을 무조건 덮어쓰거나 로컬 변경을 버리지 않습니다.
 현재 브랜치와 원격 URL·upstream·작업 트리 상태가 안전할 때만 fast-forward합니다.
 진행 중 Git 작업, 로컬 수정, untracked 파일, 원격 URL 차이는 건너뛰는 사유입니다.
+현재 브랜치 외의 원격 브랜치·태그 정보는 받지 않으며 `"fetchAll": true`로 켤 수 있습니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
 `stash`, `reset`, `clean`, `rebase`를 실행하지 않습니다. 서브모듈은 기본적으로 초기화하지 않으며 `"submodules": true`로 켤 수 있습니다([설정](CONFIGURATION.md#서브모듈과-git-lfs)).
 실행 전후 상태 비교는 `python repo_cloner.py --status --config batch.json`을 사용하세요. `--fetch`를 더하면 원격의 최신 커밋까지 비교하고 `--json`은 결과를 JSON으로 출력합니다([README](../README.md#여러-pc에서-같은-구성-만들기)).
 
