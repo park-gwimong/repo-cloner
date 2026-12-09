@@ -23,10 +23,16 @@ def noninteractive_environment(cwd, ssh_commands, keepalive=False):
     ssh_commands caches the SSH command per working directory. Used by the TUI
     and by batch runs that have no terminal to answer a prompt. keepalive also
     makes OpenSSH give up on a host that stops answering, so an unattended run
-    cannot hang on a dead connection; a transfer that is still moving is unaffected.
+    cannot hang on a dead connection, and does the same for a stalled HTTPS transfer;
+    a transfer that is still moving is unaffected.
     """
     env = os.environ.copy()
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    if keepalive:
+        # HTTPS counterpart of the SSH keepalive: below 1 byte/s for 60 s means stalled, not slow.
+        # Values the user already set win.
+        env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+        env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "60")
     # Preserve the configured SSH executable/options, adding noninteractive policy.
     key = str(cwd or os.getcwd())
     if key not in ssh_commands:

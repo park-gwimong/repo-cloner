@@ -52,6 +52,9 @@ class UnattendedBatchTests(GitTestCase):
         # A host that stops answering must end the run, not hang it.
         self.assertIn("ConnectTimeout=30", kwargs["env"]["GIT_SSH_COMMAND"])
         self.assertIn("ServerAliveInterval=15", kwargs["env"]["GIT_SSH_COMMAND"])
+        # The same for HTTPS: a transfer stalled for a minute fails; a slow one that moves does not.
+        self.assertEqual(kwargs["env"]["GIT_HTTP_LOW_SPEED_LIMIT"], "1")
+        self.assertEqual(kwargs["env"]["GIT_HTTP_LOW_SPEED_TIME"], "60")
         self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
         # Git draws its progress meter with carriage returns; keep it out of logs.
         self.assertNotIn("--progress", command)
@@ -61,6 +64,14 @@ class UnattendedBatchTests(GitTestCase):
         updates = [kwargs for command, kwargs in calls if "fetch" in command]
         self.assertTrue(updates)
         self.assertTrue(all(kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0" for kwargs in updates))
+
+    def test_own_https_stall_limits_are_kept(self):
+        with patch.dict("os.environ", {"GIT_HTTP_LOW_SPEED_LIMIT": "500", "GIT_HTTP_LOW_SPEED_TIME": "300"}):
+            code, output, calls = self.batch(tty=False)
+        self.assertEqual(code, 0, output)
+        (_command, kwargs), = self.clone_calls(calls)
+        self.assertEqual(kwargs["env"]["GIT_HTTP_LOW_SPEED_LIMIT"], "500")
+        self.assertEqual(kwargs["env"]["GIT_HTTP_LOW_SPEED_TIME"], "300")
 
     def test_with_a_terminal_prompts_and_progress_stay_as_before(self):
         code, output, calls = self.batch(tty=True)
