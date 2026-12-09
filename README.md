@@ -32,11 +32,13 @@ Python 3.10 이상과 Git이 필요하며 런타임 외부 라이브러리는 �
 
 - GitHub 개인 계정·Organization, GitLab 그룹(batch·`-i`), Bitbucket Cloud, Bitbucket Server / Data Center 및 직접 Git URL 지원
 - 키보드 TUI의 workspace → 프로젝트 → 저장소 선택과 저장 경로 편집
-- 여러 source·프로젝트를 처리하는 batch 및 include/exclude 이름 필터, GitHub archived·fork 제외
+- 여러 source·프로젝트를 처리하는 batch 및 include/exclude 이름 필터, GitHub·GitLab archived·fork 제외
+- 선택적 동시 처리(`jobs`), 모든 원격 브랜치·태그 정보 받기(`fetchAll`), source별 저장 경로
+- 예약 실행에 맞춘 batch: 입력 대기 없음, 응답이 끊긴 SSH·HTTPS 연결 종료, 저장 경로별 실행 잠금, 문서에 없는 설정 필드 거절
 - TUI 선택을 토큰 없는 batch 파일로 저장해 다른 PC에서 같은 구성 재현
 - `--status`로 설정과 로컬 상태 비교 (미clone·push 안 한 커밋·stash·로컬 변경·설정에 없는 저장소, 이름이 바뀐 저장소의 옛 폴더, linked worktree의 변경)
 - 선택적 서브모듈 초기화와 Git LFS 미설치 경고
-- 실행 대상과 경로 미리 보기, 저장소 단위 진행률 및 결과 집계
+- 실행 대상과 경로 미리 보기(건너뛸 사유 포함), 저장소 단위 진행률 및 결과 집계
 - 기존 작업 트리를 검사하고 현재 upstream만 fast-forward하는 갱신 정책
 - Python 표준 라이브러리 기반 구현, Windows/macOS/Linux CI 구성
 
@@ -255,11 +257,15 @@ python repo_cloner.py --status --json --config batch.json > status.json
 다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
 `SKIP` 저장소에도 다른 브랜치의 push 안 한 커밋과 stash가 있으면 사유 뒤에 함께 표시합니다.
 EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 중 어떤 source도 쓰지 않으면서 Git 저장소가 있는 폴더(두 단계 안)를 표시합니다.
-EXTRA 저장소에 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash가 있으면 함께 표시합니다. 설정에 없는 저장소는 다른 PC에 없을 가능성이 높기 때문입니다.
-폴더가 EXTRA일 때는 그런 저장소만 바로 아래 줄에 따로 나열합니다(집계의 `extra`는 폴더 하나로 셉니다).
-EXTRA 저장소가 이 PC에 있는 설정 저장소 하나와 같은 역사(같은 최초 커밋)를 가지면 `shares history with <source>/<저장소> (old name or a second copy?)`를 덧붙입니다. 원격에서 이름이 바뀌거나 옮겨진 저장소를 batch가 새 이름으로 받은 뒤 남은 옛 폴더일 때가 많습니다. 최상위 폴더 안의 그런 저장소는 로컬 작업이 없어도 아래 줄에 나열합니다. 로컬 정보만 쓰므로 아직 clone되지 않은 `MISSING`과는 연결하지 않고, 같은 역사의 설정 저장소가 둘 이상(fork와 원본 등)이면 표시하지 않습니다. 상태와 종료 코드는 바뀌지 않으며 remote나 폴더도 바꾸지 않습니다.
-설정 저장소의 linked worktree(`git worktree add`)는 저장 경로 안에 있어도 EXTRA로 보지 않습니다. 대신 어디에 있든 커밋하지 않은 변경이 있으면 원래 저장소 줄에 `WARN`으로 경로와 함께 표시합니다.
-저장소가 없는 일반 폴더와 `.`으로 시작하는 폴더는 표시하지 않습니다. name 필터로 제외한 저장소가 source 폴더에 있으면 EXTRA로 표시됩니다.
+
+- 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash가 있으면 함께 표시합니다. 설정에 없는 저장소는 다른 PC에 없을 가능성이 높기 때문입니다.
+  폴더가 EXTRA일 때는 그런 저장소만 바로 아래 줄에 따로 나열합니다(집계의 `extra`는 폴더 하나로 셉니다).
+- 이 PC에 있는 설정 저장소 하나와 같은 역사(같은 최초 커밋)를 가지면 `shares history with <source>/<저장소> (old name or a second copy?)`를 덧붙입니다.
+  원격에서 이름이 바뀌거나 옮겨진 저장소를 batch가 새 이름으로 받은 뒤 남은 옛 폴더일 때가 많습니다. 최상위 폴더 안의 그런 저장소는 로컬 작업이 없어도 아래 줄에 나열합니다.
+  로컬 정보만 쓰므로 아직 clone되지 않은 `MISSING`과는 연결하지 않고, 같은 역사의 설정 저장소가 둘 이상(fork와 원본 등)이면 표시하지 않습니다. 상태·종료 코드·remote·폴더는 바꾸지 않습니다.
+- 설정 저장소의 linked worktree(`git worktree add`)는 저장 경로 안에 있어도 EXTRA로 보지 않습니다. 대신 어디에 있든 커밋하지 않은 변경이 있으면 원래 저장소 줄에 `WARN`으로 경로와 함께 표시합니다.
+- 저장소가 없는 일반 폴더와 `.`으로 시작하는 폴더는 표시하지 않습니다. name 필터로 제외한 저장소가 source 폴더에 있으면 EXTRA로 표시됩니다.
+
 목록 조회가 실패한 source가 있으면 최상위 검사는 건너뜁니다(어떤 폴더가 설정에 속하는지 확실하지 않기 때문입니다).
 
 저장된 batch는 TUI와 **같은 폴더 구조**(`<저장 경로>/<프로젝트명 또는 계정·조직명>/<저장소>`)를 만듭니다.
@@ -359,12 +365,14 @@ JSON destination의 상대 경로는 **설정 파일 위치**, CLI --destination
 
 ### 처리와 자동화
 
-설정 검사 → 저장소 조회 → 필터 → 전체 대상 표시 → 순차 clone/update → 결과 집계 순서입니다.
+설정 검사 → 저장소 조회 → 필터 → 전체 대상 표시 → clone/update(기본 순차, `"jobs"`로 동시 처리) → 결과 집계 순서입니다.
 잡힌 조회·저장소 처리 오류는 실패로 집계하고 나머지를 계속하며, 시작 단계의 설정 오류는 실행을 중단합니다.
+문서에 없는 설정 필드도 시작 단계에서 거절하고 비슷한 이름을 제안합니다(`Unknown configuration field 'fetchall'; did you mean 'fetchAll'?`).
 같은 설정으로 재실행하면 기존 경로를 검사해 안전한 경우만 갱신합니다.
 
-batch는 앱의 입력을 생략하지만 Git/SSH 인증 프롬프트까지 없애지는 않습니다.
-예약 실행 계정에서 인증을 미리 설정하고 같은 저장 경로의 작업을 중복 실행하지 마세요.
+터미널 없이 실행한 batch(예약 작업, CI)는 Git·SSH가 입력을 기다리지 않고 실패하며, 응답이 약 1분간 끊긴 SSH 연결과 60초 동안 멈춘 HTTPS 전송도 실패로 끝냅니다.
+인증 자체를 대신하지는 않으므로 예약 실행 계정에서 SSH 키·Git Credential Manager와 호스트 키를 미리 준비하세요.
+같은 저장 경로에서 실행이 겹치면 나중 실행은 잠금 오류로 끝납니다.
 상세한 Bitbucket 예제, 필터, 로그 저장, 예약 실행과 종료 코드 설명은 [Batch 가이드](docs/BATCH.md)를 보세요.
 
 ## 인증
@@ -428,7 +436,7 @@ Git LFS를 쓰는 저장소(루트 `.gitattributes`에 `filter=lfs`)인데 git-l
 진행률은 처리한 저장소 수를 기준으로 하며 마지막에 `cloned`, `updated`, `unchanged`,
 `skipped`, `planned`, `failed`를 집계합니다. 실패한 source·저장소 뒤에도 나머지를 처리합니다.
 건너뛰거나 실패한 저장소는 집계 뒤에 사유와 함께 다시 나열합니다.
-터미널 없이 실행한 batch(예약 작업, CI)는 Git·SSH가 입력을 기다리지 않고 실패하게 합니다.
+터미널 없이 실행한 batch(예약 작업, CI)는 Git·SSH가 입력을 기다리거나 끊긴 연결에서 멈추지 않고 실패하게 합니다.
 실패가 있으면 종료 코드 1, 정상 종료는 0, 키보드 취소는 130입니다.
 잘못된 CLI 옵션이나 상호 배타적인 옵션 조합은 종료 코드 2입니다.
 실행 전 확인에서 취소하면 변경 없이 종료하며 앞선 조회 실패가 없다면 0입니다.
@@ -436,7 +444,7 @@ Git LFS를 쓰는 저장소(루트 `.gitattributes`에 `filter=lfs`)인데 git-l
 
 실패한 clone은 `.clone-<임의 값>` 임시 폴더나 불완전한 최종 폴더를 남길 수 있습니다.
 출력된 경로를 확인한 뒤 다시 실행하세요. 동시에 같은 저장 경로를 변경하지 마세요.
-dry-run은 API 조회는 수행하지만 Git 실행·폴더 생성·기존 저장소 갱신 자격 검사는 하지 않습니다.
+dry-run은 API 조회와 기존 저장소의 로컬 상태 읽기만 하며 fetch·clone·폴더 생성은 하지 않습니다.
 
 정확한 원격 URL 비교, upstream 검사, FETCH_HEAD/tracking ref 변경 범위는 [안전 정책](docs/SAFETY.md)에 설명되어 있습니다.
 
@@ -448,7 +456,7 @@ dry-run은 API 조회는 수행하지만 Git 실행·폴더 생성·기존 저�
 | [설정 레퍼런스](docs/CONFIGURATION.md) | TUI/batch 형식, provider별 필드, 인증·경로 규칙 |
 | [안전 정책](docs/SAFETY.md) | clone/update 보호 조건과 재실행의 한계 |
 | [문제 해결](docs/TROUBLESHOOTING.md) | API 인증·네트워크·Git·TUI 오류 |
-| [구조 설명](docs/ARCHITECTURE.md) | 두 Python 모듈의 역할과 실행 흐름 |
+| [구조 설명](docs/ARCHITECTURE.md) | 세 Python 모듈의 역할과 실행 흐름 |
 | [예제 목록](examples/README.md) | 서비스별 복사해서 사용할 JSON |
 | [변경 기록](CHANGELOG.md) | 주요 변경과 설정·동작 호환성 |
 
@@ -465,6 +473,7 @@ repo-cloner/
 ├── tests/                      # 표준 unittest 테스트
 ├── .github/
 │   ├── workflows/tests.yml     # OS·Python 조합 CI
+│   ├── workflows/publish.yml   # PyPI 배포(수동 실행)
 │   ├── ISSUE_TEMPLATE/         # 버그 및 기능 요청 양식
 │   └── pull_request_template.md
 ├── CONTRIBUTING.md
@@ -484,6 +493,7 @@ Python 모듈은 소스 직접 실행과 설치 명령을 모두 지원하도록
 python -m unittest discover -s tests -v
 ```
 
+저장소 루트에서 실행하세요. `tests` 폴더 안에서 실행하면 이미 설치된 다른 버전의 `repo_cloner`를 불러올 수 있습니다.
 테스트는 실제 API 토큰 없이 API 조회, 인증, TUI 설정·선택·취소, dry-run,
 임시 Git 원격을 이용한 안전한 갱신을 검증합니다. Git이 PATH에 있어야 합니다.
 GitHub Actions는 Windows/Linux/macOS와 Python 3.10/3.13/3.14 조합으로 테스트·설치·명령 도움말을 확인합니다.
@@ -497,4 +507,4 @@ GitHub Actions는 Windows/Linux/macOS와 Python 3.10/3.13/3.14 조합으로 테�
 
 ## 라이선스
 
-[MIT](LICENSE). Atlassian 또는 GitHub의 공식 도구가 아닙니다.
+[MIT](LICENSE). Atlassian, GitHub 또는 GitLab의 공식 도구가 아닙니다.
