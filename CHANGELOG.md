@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+### 변경
+
+- batch·`-i`·`--status`가 문서에 없는 설정 필드를 시작할 때 거절하고 비슷한 이름을 제안. 최상위, source, `git` provider의 저장소 항목이 대상이며 다른 provider 전용 필드도 거절. 지금까지 조용히 무시되던 오타나 남은 필드가 있는 설정은 고쳐야 함.
+
 ### 추가
 
 - `--status`가 EXTRA 저장소와 같은 역사(같은 최초 커밋)를 가진 설정 저장소를 `shares history with <source>/<저장소>`로 표시. 원격에서 이름이 바뀌거나 옮겨진 저장소의 옛 폴더를 찾는 데 씀. JSON에는 `sameHistoryAs`. 로컬 정보만 쓰며 상태·종료 코드·remote는 바꾸지 않음.

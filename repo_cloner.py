@@ -6,6 +6,7 @@ __version__ = "0.7.0"
 
 import argparse
 import base64
+import difflib
 from contextlib import ExitStack, contextmanager, redirect_stdout
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar, copy_context
@@ -1994,6 +1995,61 @@ def _run_with_progress(repo: Repository, parent: Path, dry_run: bool,
             worker.join()
 
 
+_TOP_LEVEL_FIELDS = frozenset({
+    "credentials", "destination", "protocol", "layout", "submodules", "allowUntracked", "fetchAll", "jobs",
+    "sources",
+})
+_SOURCE_FIELDS = frozenset({
+    "name", "provider", "destination", "include", "exclude", "credentials", "submodules", "allowUntracked",
+    "fetchAll",
+}) | _CREDENTIAL_KEYS
+_PROVIDER_FIELDS = {
+    "github": frozenset({"organization", "apiUrl", "skipArchived", "skipForks"}),
+    # organization stays known so the dedicated github-user message explains the mistake.
+    "github-user": frozenset({"organization", "apiUrl", "affiliation", "skipArchived", "skipForks"}),
+    "gitlab": frozenset({"group", "baseUrl", "includeSubgroups", "skipArchived", "skipForks"}),
+    "bitbucket-cloud": frozenset({"workspace", "project", "projects"}),
+    "bitbucket-server": frozenset({"baseUrl", "project", "projects"}),
+    "git": frozenset({"repositories"}),
+}
+_REPOSITORY_FIELDS = frozenset({"name", "url"})
+
+
+def _unknown_field(field: str, known: frozenset[str], where: str) -> ClonerError:
+    close = difflib.get_close_matches(field, known, n=1, cutoff=0.6) or [
+        name for name in known if name.casefold() == field.casefold()]
+    hint = f"; did you mean {close[0]!r}?" if close else ""
+    return ClonerError(f"Unknown {where}{hint}")
+
+
+def _check_fields(config: dict) -> None:
+    """Refuse fields this version does not read, so a typo never silently changes nothing.
+
+    Runs after the dedicated checks, whose messages say more for fields known elsewhere.
+    """
+    for field in config:
+        if field not in _TOP_LEVEL_FIELDS:
+            raise _unknown_field(field, _TOP_LEVEL_FIELDS, f"configuration field {field!r}")
+    every_provider = frozenset().union(*_PROVIDER_FIELDS.values())
+    for source in config.get("sources") or ():
+        name = source.get("name")
+        own = _PROVIDER_FIELDS.get(source.get("provider"))
+        if own is None:
+            continue  # An unknown provider has its own error when the source is listed.
+        for field in source:
+            if field in _SOURCE_FIELDS or field in own:
+                continue
+            if field in every_provider:
+                raise ClonerError(f"Field {field!r} is not used by provider {source['provider']} (source {name!r})")
+            raise _unknown_field(field, _SOURCE_FIELDS | own, f"field {field!r} in source {name!r}")
+        entries = source.get("repositories") if source.get("provider") == "git" else None
+        for entry in entries if isinstance(entries, list) else ():
+            for field in entry if isinstance(entry, dict) else ():
+                if field not in _REPOSITORY_FIELDS:
+                    raise _unknown_field(field, _REPOSITORY_FIELDS,
+                                         f"field {field!r} in repository {entry.get('name')!r} of source {name!r}")
+
+
 def run(config_path: Path, dry_run: bool = False, destination: Path | None = None,
         *, interactive: bool = False, ui=None, config: dict | None = None, progress_ui=None,
         status: bool = False, fetch: bool = False, json_out=None) -> int:
@@ -2048,6 +2104,7 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         _patterns(source, "exclude")
         _github_flags(source)
         expanded.extend(_project_sources(source))
+    _check_fields(config)
     sources = resolved_sources
     if destination is not None:
         root = Path(os.path.abspath(destination.expanduser()))

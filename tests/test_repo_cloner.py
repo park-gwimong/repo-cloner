@@ -1571,6 +1571,7 @@ class DestinationSelectionTests(unittest.TestCase):
         self.data["sources"][0].update({
             "provider": "github", "organization": "org", "include": ["*"],
         })
+        self.data["sources"][0].pop("repositories")  # a github source has no repository list
         self.save()
         valid = app.Repository("valid", "https://example.com/valid.git")
         with patch.object(app, "repositories", return_value=[

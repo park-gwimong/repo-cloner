@@ -13,7 +13,7 @@
 | 저장·파일 병합 | 선택하면 batch 파일로 저장 | `credentials`로 지정한 인증 파일만 읽음 |
 
 JSON 파일은 UTF-8이며 BOM이 있어도 읽습니다. 주석과 trailing comma는 허용하지 않습니다.
-알 수 없는 전체 설정 필드가 모두 엄격하게 거절되는 것은 아닙니다. 아래 문서화된 필드만 사용하세요.
+batch·`-i`·`--status`는 아래에 문서화되지 않은 필드를 시작할 때 거절합니다(`Unknown configuration field 'fetchall'; did you mean 'fetchAll'?`). 최상위, source, 직접 URL의 저장소 항목 모두 해당하며, 다른 provider에서만 쓰는 필드(예: `gitlab` source의 `organization`)도 거절합니다. 오타가 조용히 무시되지 않게 하기 위해서입니다.
 
 ## TUI 인증
 

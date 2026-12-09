@@ -198,3 +198,52 @@ class StdinCredentialTests(SourceTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnknownFieldTests(SourceTestCase):
+    def git_source(self, **extra):
+        return {"name": "personal", "provider": "git",
+                "repositories": [{"name": "one", "url": "git@example.com:o/one.git"}], **extra}
+
+    def message(self, document):
+        with self.assertRaises(app.ClonerError) as raised:
+            self.run_batch(document)
+        return str(raised.exception)
+
+    def test_misspelled_top_level_field_stops_at_start_with_a_suggestion(self):
+        message = self.message({"fetchall": True, "sources": [self.git_source()]})
+        self.assertIn("Unknown configuration field 'fetchall'", message)
+        self.assertIn("did you mean 'fetchAll'?", message)
+
+    def test_misspelled_source_field_names_the_source(self):
+        message = self.message({"sources": [self.git_source(allowUntraced=True)]})
+        self.assertIn("Unknown field 'allowUntraced' in source 'personal'", message)
+        self.assertIn("did you mean 'allowUntracked'?", message)
+
+    def test_field_of_another_provider_is_rejected(self):
+        message = self.message({"sources": [{
+            "name": "work", "provider": "gitlab", "group": "platform", "organization": "acme"}]})
+        self.assertIn("Field 'organization' is not used by provider gitlab (source 'work')", message)
+
+    def test_unknown_repository_entry_field_stops_at_start(self):
+        source = self.git_source()
+        source["repositories"][0]["branch"] = "main"
+        message = self.message({"sources": [source]})
+        self.assertIn("Unknown field 'branch' in repository 'one' of source 'personal'", message)
+
+    def test_every_documented_field_is_accepted(self):
+        document = {
+            "credentials": "auth.json", "protocol": "https", "layout": "source", "submodules": True,
+            "allowUntracked": True, "fetchAll": True, "jobs": 2,
+            "sources": [self.git_source(destination="./mine", include=["o*"], exclude=["x*"],
+                                        submodules=False, allowUntracked=False, fetchAll=False)],
+        }
+        (self.root / "auth.json").write_text(json.dumps({"token": "t"}), encoding="utf-8")
+        code, targets, output = self.run_batch(document)
+        self.assertEqual(code, 0, output)
+
+    def test_specific_messages_still_win_over_the_generic_one(self):
+        message = self.message({"sources": [{
+            "name": "work", "provider": "bitbucket-cloud", "workspace": "w", "project": "P",
+            "skipForks": True}]})
+        self.assertIn("skipForks is only supported for GitHub and GitLab sources", message)
