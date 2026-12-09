@@ -4,7 +4,8 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-GitHub 개인 계정·조직, Bitbucket 프로젝트, 직접 지정한 Git URL의 저장소를 일괄 clone하고 안전하게 갱신하는 터미널 도구입니다.
+GitHub 개인 계정·조직, GitLab 그룹, Bitbucket 프로젝트, 직접 지정한 Git URL의 저장소를 일괄 clone하고 안전하게 갱신하는 터미널 도구입니다.
+**파괴적인 옵션이 아예 없고**(reset·clean·stash·rebase·강제 덮어쓰기 없음), **다른 PC에서 같은 구성을 재현하며**, **PC를 떠나기 전에 이 PC에만 있는 작업을 알려 줍니다**(`--status`).
 **기본 실행은 TUI**입니다. 저장 경로와 조회할 서비스를 화면에서 설정한 뒤 프로젝트·저장소를 선택합니다.
 Python 3.10 이상과 Git이 필요하며 런타임 외부 라이브러리는 없습니다.
 
@@ -33,7 +34,7 @@ Python 3.10 이상과 Git이 필요하며 런타임 외부 라이브러리는 �
 - 키보드 TUI의 workspace → 프로젝트 → 저장소 선택과 저장 경로 편집
 - 여러 source·프로젝트를 처리하는 batch 및 include/exclude 이름 필터, GitHub archived·fork 제외
 - TUI 선택을 토큰 없는 batch 파일로 저장해 다른 PC에서 같은 구성 재현
-- `--status`로 설정과 로컬 상태 비교 (미clone·push 안 한 커밋·로컬 변경·설정에 없는 저장소)
+- `--status`로 설정과 로컬 상태 비교 (미clone·push 안 한 커밋·stash·로컬 변경·설정에 없는 저장소, 이름이 바뀐 저장소의 옛 폴더, linked worktree의 변경)
 - 선택적 서브모듈 초기화와 Git LFS 미설치 경고
 - 실행 대상과 경로 미리 보기, 저장소 단위 진행률 및 결과 집계
 - 기존 작업 트리를 검사하고 현재 upstream만 fast-forward하는 갱신 정책

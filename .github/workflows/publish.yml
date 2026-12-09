@@ -1,0 +1,47 @@
+name: publish
+# Manual only: nothing is uploaded until a maintainer runs this for a release tag.
+# PyPI side, once: add a trusted publisher for this repository, workflow publish.yml, environment pypi.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (for example v0.8.0)
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Check tag matches package version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version="$(python -c 'import repo_cloner; print(repo_cloner.__version__)')"
+          test "v${version}" = "${TAG}" || { echo "Tag ${TAG} does not match version ${version}"; exit 1; }
+      - run: python -m unittest discover -s tests
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist
+          path: dist/
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

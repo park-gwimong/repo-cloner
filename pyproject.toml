@@ -1,16 +1,31 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "project-repo-cloner"
 dynamic = ["version"]
-description = "Clone and safely update GitHub and Bitbucket repositories the same way on every PC"
+description = "Clone and safely update GitHub, GitLab and Bitbucket repositories the same way on every PC"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
-keywords = ["git", "github", "bitbucket", "clone", "automation"]
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["git", "github", "gitlab", "bitbucket", "clone", "automation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Version Control :: Git",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/park-gwimong/repo-cloner"
+Changelog = "https://github.com/park-gwimong/repo-cloner/blob/main/CHANGELOG.md"
+Issues = "https://github.com/park-gwimong/repo-cloner/issues"
 
 [project.scripts]
 repo-cloner = "repo_cloner:main"

@@ -52,6 +52,17 @@ git push origin v0.2.0
 
 태그 push 시 CI가 태그와 `__version__`이 같은지 검사합니다. 사용자는 README의 pipx 명령에 태그를 지정해 설치합니다.
 
+### PyPI 배포 (선택)
+
+PyPI 패키지 이름은 `project-repo-cloner`입니다(`repo-cloner`는 다른 프로젝트가 사용 중). 명령 이름은 그대로 `repo-cloner`입니다.
+`publish` workflow는 수동 실행만 하므로 아래 준비 전에는 아무것도 올라가지 않습니다.
+
+1. PyPI에서 이 저장소를 trusted publisher로 등록합니다(workflow `publish.yml`, environment `pypi`). 프로젝트가 아직 없으면 "pending publisher"로 등록합니다.
+2. GitHub 저장소 설정에 environment `pypi`를 만듭니다(필요하면 승인자 지정).
+3. 태그를 push한 뒤 Actions의 `publish`를 실행하고 태그(예: `v0.8.0`)를 입력합니다. 태그와 `__version__` 확인, 전체 테스트, 빌드, `twine check` 후 업로드합니다.
+
+로컬 확인: `python -m pip install build twine && python -m build && python -m twine check dist/*`
+
 ## 코드와 데이터 보호
 
 Python 3.10 문법 및 Windows/POSIX 터미널 동작을 유지하세요. Git 동작 변경은 로컬 수정·커밋 보존을 검증해야 합니다.
