@@ -301,6 +301,73 @@ class StatusTests(GitTestCase):
         # The folder is still one entry in the summary.
         self.assertIn("extra=1", output)
 
+    def old_copy(self, path):
+        """A clone of the configured remote under another name, as a rename leaves behind."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.fixture.git(path.parent, "clone", "--branch", "main", str(self.fixture.remote), str(path))
+        return path
+
+    def test_extra_with_the_history_of_a_configured_repository_names_it(self):
+        old = self.old_copy(self.team / "old-name")
+        self.commit_in(old)
+        unrelated = self.team / "unrelated"
+        self.fixture.git(self.team, "init", str(unrelated))
+        self.commit_in(unrelated)
+        code, output = self.status_with([self.team_source()])
+        self.assertEqual(code, 1)
+        line = self.line(output, "old-name")
+        self.assertIn("EXTRA    team/old-name | Git repository not in this configuration; "
+                      "shares history with team/target (old name or a second copy?); "
+                      "1 unpushed commit(s) on local branches:", line)
+        self.assertNotIn("shares history", self.line(output, "unrelated"))
+        # Still an EXTRA: the hint changes no state, count or exit code.
+        self.assertIn("extra=2", output)
+
+    def test_top_level_repositories_and_old_layouts_get_the_hint(self):
+        self.old_copy(self.dest / "loose-copy")
+        old = self.dest / "old-layout"
+        self.old_copy(old / "company" / "target")
+        self.fixture.git(self.dest, "init", str(old / "web"))
+        code, output = self.status_with([self.team_source()])
+        self.assertIn("EXTRA    loose-copy | Git repository not in this configuration; "
+                      "shares history with team/target (old name or a second copy?)", output)
+        self.assertIn("EXTRA    old-layout | folder not used by this configuration "
+                      "(2 Git repositories inside; 1 matching configured repositories)", output)
+        # Listed even without local-only work, because the hint says where its copy lives now.
+        self.assertIn(f"         old-layout/company/target | shares history with team/target "
+                      f"(old name or a second copy?) | {old / 'company' / 'target'}", output)
+        self.assertNotIn("old-layout/web |", output)
+
+    def test_no_hint_when_several_configured_repositories_share_the_history(self):
+        # A fork configured next to its upstream: the old copy could belong to either.
+        self.old_copy(self.team / "fork")
+        self.old_copy(self.team / "old-name")
+        code, output = self.status(names=("target", "fork"))
+        self.assertNotIn("shares history", output)
+
+    def test_hint_is_in_the_json_report(self):
+        self.old_copy(self.team / "old-name")
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        report = io.StringIO()
+        self.run_quiet(app.run, config, status=True, json_out=report)
+        entries = {entry["name"]: entry for entry in json.loads(report.getvalue())["entries"]}
+        self.assertEqual(entries["team/old-name"]["sameHistoryAs"], "team/target")
+        self.assertNotIn("sameHistoryAs", entries["team/target"])
+
+    def test_configured_histories_are_not_read_without_an_extra(self):
+        calls = []
+        real = app._root_commits
+
+        def spy(target):
+            calls.append(target)
+            return real(target)
+        with patch.object(app, "_root_commits", side_effect=spy):
+            code, _ = self.status()
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [])
+
     def test_top_level_check_is_skipped_when_a_listing_fails(self):
         self.fixture.git(self.dest, "init", str(self.dest / "unknown"))
         real = app.repositories

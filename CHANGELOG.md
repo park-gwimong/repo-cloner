@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+### 추가
+
+- `--status`가 EXTRA 저장소와 같은 역사(같은 최초 커밋)를 가진 설정 저장소를 `shares history with <source>/<저장소>`로 표시. 원격에서 이름이 바뀌거나 옮겨진 저장소의 옛 폴더를 찾는 데 씀. JSON에는 `sameHistoryAs`. 로컬 정보만 쓰며 상태·종료 코드·remote는 바꾸지 않음.
+
 ## [0.7.0] - 2026-12-09
 
 ### 추가

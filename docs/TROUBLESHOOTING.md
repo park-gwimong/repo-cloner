@@ -84,7 +84,7 @@ Admin이나 Write를 선택해도 Read가 자동으로 포함되지 않습니다
 | `Fetch of all branches not run: a fetch refspec of remote ... writes outside refs/remotes/ (...)` | 그 원격에 로컬 브랜치나 태그로 직접 받는 refspec이 있어 `fetchAll`을 실행하지 않음. 표시된 refspec을 `git config --unset`으로 지우거나, 그 source에 `"fetchAll": false` |
 | `WARN (submodules not initialized ...)` | batch를 실행하거나 `git submodule update --init --recursive` |
 | `WARN (uses Git LFS but git-lfs is not installed ...)` | git-lfs 설치 후 `git lfs install`, 해당 저장소에서 `git lfs pull` |
-| `EXTRA` | 필요한 저장소면 batch 설정에 추가하고, 아니면 직접 정리. 이 도구는 지우지 않음. 최상위 폴더가 EXTRA면 예전 layout·source 이름으로 받은 폴더인지 확인. `uncommitted changes`·`unpushed commit(s)`·stash가 함께 나오면 이 PC에만 있는 작업이므로 PC를 옮기기 전에 push하거나 옮겨 둠 |
+| `EXTRA` | 필요한 저장소면 batch 설정에 추가하고, 아니면 직접 정리. 이 도구는 지우지 않음. 최상위 폴더가 EXTRA면 예전 layout·source 이름으로 받은 폴더인지 확인. `uncommitted changes`·`unpushed commit(s)`·stash가 함께 나오면 이 PC에만 있는 작업이므로 PC를 옮기기 전에 push하거나 옮겨 둠. `shares history with <저장소>`가 나오면 원격에서 이름이 바뀌거나 옮겨져 새 이름으로 다시 받은 저장소의 옛 폴더이거나 같은 저장소의 두 번째 복사본일 가능성이 큼. 이 PC에만 있는 작업을 새 폴더로 옮긴 뒤 옛 폴더를 직접 정리 |
 | `fetch failed (...); comparison uses the last fetch` | `--status --fetch`에서 해당 저장소의 fetch 실패. 네트워크·Git 인증을 확인. 비교 결과는 마지막 fetch 기준 |
 | `Another repo-cloner run is using ...` | 같은 저장 경로에서 다른 실행이 진행 중. 끝난 뒤 다시 실행. 예약 실행이 자주 겹치면 실행 간격을 늘림 |
 | `Top-level check skipped: a listing failed ...` | 조회 실패 원인(인증·네트워크)을 해결한 뒤 다시 실행하면 최상위 검사도 수행 |

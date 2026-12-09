@@ -1489,7 +1489,44 @@ def _unconfigured_work(target: Path) -> list[str]:
         return []
 
 
-def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit) -> None:
+def _root_commits(target: Path) -> frozenset[str]:
+    """Root commits reachable from HEAD: shared by every copy of a repository, whatever its name or URL."""
+    try:
+        return frozenset(_git_required(target, ["rev-list", "--max-parents=0", "HEAD"], None).split())
+    except ClonerError:
+        return frozenset()
+
+
+def _history_matcher(configured: list[tuple[str, Path]]):
+    """Return match(target): the one configured repository that shares target's history, if exactly one does.
+
+    A repository renamed or moved on the remote is cloned again under its new name and
+    leaves the old folder behind; this names the new one without touching either. The
+    configured histories are read only when the first candidate asks, so a run without
+    EXTRA repositories costs nothing. Several matches (a fork next to its upstream) say nothing.
+    """
+    known: list[tuple[str, frozenset[str]]] | None = None
+
+    def match(target: Path) -> str | None:
+        nonlocal known
+        if not _is_worktree_root(target):
+            return None
+        roots = _root_commits(target)
+        if not roots:
+            return None
+        if known is None:
+            known = [(label, found) for label, path in configured
+                     if _is_worktree_root(path) and (found := _root_commits(path))]
+        labels = {label for label, found in known if found & roots}
+        return labels.pop() if len(labels) == 1 else None
+    return match
+
+
+def _history_note(label: str) -> str:
+    return f"shares history with {label} (old name or a second copy?)"
+
+
+def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, match) -> None:
     """Report folders directly under the destination that no source uses."""
     try:
         children = sorted(root.iterdir())
@@ -1500,19 +1537,30 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit) -> 
                 or child.name.casefold() in top_folders):
             continue
         inner = []
+        same = None
         if _present(child / ".git"):
-            detail = "; ".join(["Git repository not in this configuration", *_unconfigured_work(child)])
+            same = match(child)
+            detail = "; ".join(["Git repository not in this configuration",
+                                *([_history_note(same)] if same else []), *_unconfigured_work(child)])
         else:
             # Old layouts nest repositories one or two levels down.
             found = _find_repositories(child, 2)
             if not found:
                 continue
-            inner = [(repo, notes) for repo in found if (notes := _unconfigured_work(repo))]
-            local = f"; {len(inner)} with local-only work" if inner else ""
-            detail = f"folder not used by this configuration ({len(found)} Git repositories inside{local})"
+            local = matching = 0
+            for repo in found:
+                notes, repo_same = _unconfigured_work(repo), match(repo)
+                local += bool(notes)
+                matching += bool(repo_same)
+                if notes or repo_same:
+                    inner.append(("/".join(repo.relative_to(root).parts),
+                                  "; ".join([*([_history_note(repo_same)] if repo_same else []), *notes]),
+                                  repo, repo_same))
+            summary = "".join([f"; {local} with local-only work" if local else "",
+                               f"; {matching} matching configured repositories" if matching else ""])
+            detail = f"folder not used by this configuration ({len(found)} Git repositories inside{summary})"
         counts["extra"] += 1
-        emit("extra", child.name, detail, child,
-             [("/".join(repo.relative_to(root).parts), "; ".join(notes), repo) for repo, notes in inner])
+        emit("extra", child.name, detail, child, inner, same)
 
 
 def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
@@ -1524,21 +1572,26 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
     counts = dict.fromkeys(_STATUS_STATES, 0)
     entries = []
 
-    def emit(state: str, name: str, detail: str, path: Path, inside=()) -> None:
+    def emit(state: str, name: str, detail: str, path: Path, inside=(), same: str | None = None) -> None:
         entry = {"state": state, "name": name, "detail": detail, "path": str(path)}
+        if same:
+            entry["sameHistoryAs"] = same
         if inside:
-            entry["inside"] = [{"name": inner, "detail": notes, "path": str(where)}
-                               for inner, notes, where in inside]
+            entry["inside"] = [{"name": inner, "detail": notes, "path": str(where),
+                                **({"sameHistoryAs": inner_same} if inner_same else {})}
+                               for inner, notes, where, inner_same in inside]
         entries.append(entry)
         if json_out is None:
             print(f"{state.upper():<8} {name} | {detail} | {path}", flush=True)
-            for inner, notes, where in inside:
+            for inner, notes, where, _inner_same in inside:
                 print(f"{'':<8} {inner} | {notes} | {where}", flush=True)
 
     print("Status: fetching each repository's upstream branch first; worktrees are not changed" if fetch
           else "Status: local check only (no fetch); ahead/behind use each repository's last fetch", flush=True)
     targets = set()
     parents = {}
+    configured: list[tuple[str, Path]] = []
+    match = _history_matcher(configured)
     # Without a terminal nobody can answer a Git or SSH prompt during the fetch.
     token = _unattended.set({}) if fetch and not _is_terminal(sys.stdin) else None
     try:
@@ -1551,6 +1604,7 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
                 detail = f"{detail}; {note}"
             counts[state] += 1
             emit(state, f"{label}/{repo.name}", detail, target)
+            configured.append((f"{label}/{repo.name}", target))
             targets.add(_normalize_path(target))
             parents.setdefault(_normalize_path(parent), (parent, label))
     finally:
@@ -1565,15 +1619,18 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
         for child in children:
             if _normalize_path(child) in targets or not child.is_dir() or child.is_symlink():
                 continue
+            same = None
             if child.name.startswith(".clone-"):
                 state, detail = "partial", "temporary folder left by a failed clone; inspect and delete it"
             elif _present(child / ".git"):
                 state = "extra"
-                detail = "; ".join(["Git repository not in this configuration", *_unconfigured_work(child)])
+                same = match(child)
+                detail = "; ".join(["Git repository not in this configuration",
+                                    *([_history_note(same)] if same else []), *_unconfigured_work(child)])
             else:
                 continue
             counts[state] += 1
-            emit(state, f"{label}/{child.name}", detail, child)
+            emit(state, f"{label}/{child.name}", detail, child, same=same)
     top_level_checked = False
     if root is not None and top_folders is not None:
         if listing_failed:
@@ -1581,7 +1638,7 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
             print("Top-level check skipped: a listing failed, so the configured folders are incomplete",
                   flush=True)
         else:
-            _report_top_level(root, top_folders, counts, emit)
+            _report_top_level(root, top_folders, counts, emit, match)
             top_level_checked = True
     print("Summary: " + " ".join(f"{key}={value}" for key, value in counts.items())
           + f" listing_failed={listing_failed}", flush=True)

@@ -249,13 +249,14 @@ python repo_cloner.py --status --json --config batch.json > status.json
 ```
 
 `--json`은 결과를 JSON 문서 하나로 표준 출력에 쓰고 진행 줄은 표준 오류로 보냅니다. 다른 스크립트나 알림에서 읽을 때 사용합니다.
-문서에는 `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`)가 들어 있습니다.
+문서에는 `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`, 같은 역사의 설정 저장소 `sameHistoryAs`)가 들어 있습니다.
 모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
 다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
 `SKIP` 저장소에도 다른 브랜치의 push 안 한 커밋과 stash가 있으면 사유 뒤에 함께 표시합니다.
 EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 중 어떤 source도 쓰지 않으면서 Git 저장소가 있는 폴더(두 단계 안)를 표시합니다.
 EXTRA 저장소에 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash가 있으면 함께 표시합니다. 설정에 없는 저장소는 다른 PC에 없을 가능성이 높기 때문입니다.
 폴더가 EXTRA일 때는 그런 저장소만 바로 아래 줄에 따로 나열합니다(집계의 `extra`는 폴더 하나로 셉니다).
+EXTRA 저장소가 이 PC에 있는 설정 저장소 하나와 같은 역사(같은 최초 커밋)를 가지면 `shares history with <source>/<저장소> (old name or a second copy?)`를 덧붙입니다. 원격에서 이름이 바뀌거나 옮겨진 저장소를 batch가 새 이름으로 받은 뒤 남은 옛 폴더일 때가 많습니다. 최상위 폴더 안의 그런 저장소는 로컬 작업이 없어도 아래 줄에 나열합니다. 로컬 정보만 쓰므로 아직 clone되지 않은 `MISSING`과는 연결하지 않고, 같은 역사의 설정 저장소가 둘 이상(fork와 원본 등)이면 표시하지 않습니다. 상태와 종료 코드는 바뀌지 않으며 remote나 폴더도 바꾸지 않습니다.
 저장소가 없는 일반 폴더와 `.`으로 시작하는 폴더는 표시하지 않습니다. name 필터로 제외한 저장소가 source 폴더에 있으면 EXTRA로 표시됩니다.
 목록 조회가 실패한 source가 있으면 최상위 검사는 건너뜁니다(어떤 폴더가 설정에 속하는지 확실하지 않기 때문입니다).
 
