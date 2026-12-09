@@ -1490,6 +1490,39 @@ def _unconfigured_work(target: Path) -> list[str]:
         return []
 
 
+def _linked_worktrees(target: Path) -> list[Path]:
+    """Existing linked worktrees of the repository at target (its main worktree excluded)."""
+    try:
+        # Line format, not -z: that needs Git 2.36, and a path with a line break is not worth it.
+        listing = _git_required(target, ["worktree", "list", "--porcelain"], None)
+    except ClonerError:
+        return []
+    paths = [line[len("worktree "):] for line in listing.splitlines() if line.startswith("worktree ")]
+    return [path for path in map(Path, paths[1:]) if path.is_dir()]
+
+
+def _real_key(path: Path) -> str:
+    return _normalize_path(os.path.realpath(path))
+
+
+def _worktree_notes(target: Path, known: set[str]) -> list[str]:
+    """Record target's linked worktrees in known; note those with uncommitted changes, which exist only here."""
+    if not _is_worktree_root(target):
+        return []
+    dirty = []
+    for worktree in _linked_worktrees(target):
+        known.add(_real_key(worktree))
+        try:
+            if _git_required(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None):
+                dirty.append(str(worktree))
+        except ClonerError:
+            continue
+    if not dirty:
+        return []
+    shown = ", ".join(dirty[:3]) + (f", and {len(dirty) - 3} more" if len(dirty) > 3 else "")
+    return [f"uncommitted changes in {len(dirty)} linked worktree(s): {shown}"]
+
+
 def _root_commits(target: Path) -> frozenset[str]:
     """Root commits reachable from HEAD: shared by every copy of a repository, whatever its name or URL."""
     try:
@@ -1527,7 +1560,8 @@ def _history_note(label: str) -> str:
     return f"shares history with {label} (old name or a second copy?)"
 
 
-def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, match) -> None:
+def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, match,
+                      worktrees: frozenset[str] | set[str] = frozenset()) -> None:
     """Report folders directly under the destination that no source uses."""
     try:
         children = sorted(root.iterdir())
@@ -1535,7 +1569,7 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, mat
         return
     for child in children:
         if (child.name.startswith(".") or not child.is_dir() or child.is_symlink()
-                or child.name.casefold() in top_folders):
+                or child.name.casefold() in top_folders or _real_key(child) in worktrees):
             continue
         inner = []
         same = None
@@ -1545,7 +1579,7 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, mat
                                 *([_history_note(same)] if same else []), *_unconfigured_work(child)])
         else:
             # Old layouts nest repositories one or two levels down.
-            found = _find_repositories(child, 2)
+            found = [repo for repo in _find_repositories(child, 2) if _real_key(repo) not in worktrees]
             if not found:
                 continue
             local = matching = 0
@@ -1593,6 +1627,7 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
     parents = {}
     configured: list[tuple[str, Path]] = []
     match = _history_matcher(configured)
+    worktrees: set[str] = set()  # linked worktrees of configured repositories: part of them, not EXTRA
     # Without a terminal nobody can answer a Git or SSH prompt during the fetch.
     token = _unattended.set({}) if fetch and not _is_terminal(sys.stdin) else None
     try:
@@ -1600,6 +1635,10 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
             target = parent / repo.name
             note = _fetch_tracking(repo, target) if fetch else None
             state, detail = _inspect(repo, target)
+            if state not in ("missing", "error"):
+                for extra_note in _worktree_notes(target, worktrees):
+                    state = "warn" if state == "ok" else state
+                    detail = f"{detail}; {extra_note}"
             if note:
                 state = "warn" if state == "ok" else state
                 detail = f"{detail}; {note}"
@@ -1618,7 +1657,8 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
         except OSError:
             continue
         for child in children:
-            if _normalize_path(child) in targets or not child.is_dir() or child.is_symlink():
+            if (_normalize_path(child) in targets or not child.is_dir() or child.is_symlink()
+                    or _real_key(child) in worktrees):
                 continue
             same = None
             if child.name.startswith(".clone-"):
@@ -1639,7 +1679,7 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
             print("Top-level check skipped: a listing failed, so the configured folders are incomplete",
                   flush=True)
         else:
-            _report_top_level(root, top_folders, counts, emit, match)
+            _report_top_level(root, top_folders, counts, emit, match, worktrees)
             top_level_checked = True
     print("Summary: " + " ".join(f"{key}={value}" for key, value in counts.items())
           + f" listing_failed={listing_failed}", flush=True)

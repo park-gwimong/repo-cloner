@@ -11,6 +11,7 @@
 
 ### 추가
 
+- `--status`가 설정 저장소의 linked worktree를 EXTRA로 표시하지 않고, 커밋하지 않은 변경이 있는 worktree를 원래 저장소 줄에 `WARN`으로 표시(worktree가 저장 경로 밖에 있어도).
 - 터미널 없는 batch(그리고 `jobs` 2 이상, `--status --fetch`)가 HTTPS 전송이 60초 동안 멈추면 실패로 끝냄(`GIT_HTTP_LOW_SPEED_LIMIT=1`·`GIT_HTTP_LOW_SPEED_TIME=60`). SSH의 ServerAlive와 같은 역할이며 직접 지정한 값이 있으면 그대로 씀.
 - `--status`가 EXTRA 저장소와 같은 역사(같은 최초 커밋)를 가진 설정 저장소를 `shares history with <source>/<저장소>`로 표시. 원격에서 이름이 바뀌거나 옮겨진 저장소의 옛 폴더를 찾는 데 씀. JSON에는 `sameHistoryAs`. 로컬 정보만 쓰며 상태·종료 코드·remote는 바꾸지 않음.
 

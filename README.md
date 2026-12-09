@@ -233,7 +233,7 @@ python repo_cloner.py --status --config batch.json
 | `DIVERGED` | 로컬과 원격이 갈라짐. batch는 건너뜀 |
 | `MISSING` | 아직 clone하지 않음. batch가 clone |
 | `SKIP` | 로컬 변경·URL 불일치·detached HEAD 등. batch가 건너뛰는 사유와 같음 |
-| `WARN` | stash가 있음(이 PC에만 있음), 서브모듈 미초기화, Git LFS를 쓰는데 git-lfs 미설치 등 |
+| `WARN` | stash가 있음(이 PC에만 있음), linked worktree에 커밋하지 않은 변경, 서브모듈 미초기화, Git LFS를 쓰는데 git-lfs 미설치 등 |
 | `EXTRA` | 설정에 없는 Git 저장소, 또는 저장 경로 최상위에 있는데 어떤 source도 쓰지 않는 폴더 |
 | `PARTIAL` | 실패한 clone이 남긴 `.clone-*` 임시 폴더 |
 | `ERROR` | Git 검사 실패 |
@@ -257,6 +257,7 @@ EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 �
 EXTRA 저장소에 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash가 있으면 함께 표시합니다. 설정에 없는 저장소는 다른 PC에 없을 가능성이 높기 때문입니다.
 폴더가 EXTRA일 때는 그런 저장소만 바로 아래 줄에 따로 나열합니다(집계의 `extra`는 폴더 하나로 셉니다).
 EXTRA 저장소가 이 PC에 있는 설정 저장소 하나와 같은 역사(같은 최초 커밋)를 가지면 `shares history with <source>/<저장소> (old name or a second copy?)`를 덧붙입니다. 원격에서 이름이 바뀌거나 옮겨진 저장소를 batch가 새 이름으로 받은 뒤 남은 옛 폴더일 때가 많습니다. 최상위 폴더 안의 그런 저장소는 로컬 작업이 없어도 아래 줄에 나열합니다. 로컬 정보만 쓰므로 아직 clone되지 않은 `MISSING`과는 연결하지 않고, 같은 역사의 설정 저장소가 둘 이상(fork와 원본 등)이면 표시하지 않습니다. 상태와 종료 코드는 바뀌지 않으며 remote나 폴더도 바꾸지 않습니다.
+설정 저장소의 linked worktree(`git worktree add`)는 저장 경로 안에 있어도 EXTRA로 보지 않습니다. 대신 어디에 있든 커밋하지 않은 변경이 있으면 원래 저장소 줄에 `WARN`으로 경로와 함께 표시합니다.
 저장소가 없는 일반 폴더와 `.`으로 시작하는 폴더는 표시하지 않습니다. name 필터로 제외한 저장소가 source 폴더에 있으면 EXTRA로 표시됩니다.
 목록 조회가 실패한 source가 있으면 최상위 검사는 건너뜁니다(어떤 폴더가 설정에 속하는지 확실하지 않기 때문입니다).
 

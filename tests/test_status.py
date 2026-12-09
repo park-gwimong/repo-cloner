@@ -356,6 +356,30 @@ class StatusTests(GitTestCase):
         self.assertEqual(entries["team/old-name"]["sameHistoryAs"], "team/target")
         self.assertNotIn("sameHistoryAs", entries["team/target"])
 
+    def test_linked_worktrees_of_a_configured_repository_are_not_extra(self):
+        # Agents and people add worktrees next to a clone; they are part of it, not drift.
+        self.fixture.git(self.target, "worktree", "add", "-b", "feature", str(self.team / "target-feature"))
+        self.fixture.git(self.target, "worktree", "add", "--detach", str(self.dest / "loose-worktree"))
+        code, output = self.status()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("EXTRA", output)
+        self.assertNotIn("shares history", output)
+        self.assertIn("OK       team/target |", output)
+
+    def test_uncommitted_changes_in_a_linked_worktree_warn_on_its_repository(self):
+        elsewhere = self.fixture.root / "agent-worktrees" / "task"
+        self.fixture.git(self.target, "worktree", "add", "--detach", str(elsewhere))
+        clean = self.team / "target-clean"
+        self.fixture.git(self.target, "worktree", "add", "--detach", str(clean))
+        (elsewhere / "draft.txt").write_text("not committed\n", encoding="utf-8")
+        code, output = self.status()
+        self.assertEqual(code, 1)
+        line = self.line(output, "target")
+        self.assertTrue(line.startswith("WARN     team/target | up to date; "
+                                        "uncommitted changes in 1 linked worktree(s): "), line)
+        self.assertIn(str(elsewhere.name), line)
+        self.assertNotIn("target-clean", line)
+
     def test_configured_histories_are_not_read_without_an_extra(self):
         calls = []
         real = app._root_commits
