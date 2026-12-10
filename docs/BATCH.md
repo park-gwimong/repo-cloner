@@ -1,6 +1,6 @@
 # Batch 모드 가이드
 
-[README](../README.md) · [설정 항목](CONFIGURATION.md) · [예제](../examples/README.md) · [갱신 정책](SAFETY.md)
+[README](../README.ko.md) · [설정 항목](CONFIGURATION.md) · [예제](../examples/README.md) · [갱신 정책](SAFETY.md)
 
 batch는 JSON에 지정한 source·프로젝트·저장소를 **화면 선택이나 실행 확인 없이 순서대로 처리**하는 모드입니다.
 같은 대상을 반복 동기화하거나 예약 작업·CI에서 실행할 때 사용합니다. 별도 백그라운드 서비스는 아니며, 저장소는 기본으로 하나씩 처리합니다([동시에 여러 저장소 처리](#동시에-여러-저장소-처리-jobs)).
@@ -21,7 +21,7 @@ batch는 JSON에 지정한 source·프로젝트·저장소를 **화면 선택이
 TUI의 `repositories.json`은 username·token만 담습니다. batch에는 **전체 작업 설정**이 필요하므로
 `--config batch.json`을 명시하세요. `--batch`만 붙여도 기본 파일명이 batch.json으로 바뀌지는 않습니다.
 두 파일을 자동으로 합치지는 않지만, batch에 `"credentials": "./repositories.json"`을 쓰면 인증은 그 파일에서 읽습니다.
-TUI에서 고른 구성을 batch 파일로 저장하는 방법은 [README](../README.md#여러-pc에서-같은-구성-만들기)를 보세요.
+TUI에서 고른 구성을 batch 파일로 저장하는 방법은 [여러 PC에서 같은 구성 만들기](MULTI_PC.md)를 보세요.
 
 가장 간단한 예제는 API 인증이 필요 없는 직접 URL 방식입니다.
 
@@ -304,7 +304,7 @@ Git이 실행 계정의 PATH에 있어야 하며 그 계정의 SSH 키·Git Cred
 진행 중 Git 작업, 로컬 수정, untracked 파일, 원격 URL 차이는 건너뛰는 사유입니다.
 현재 브랜치 외의 원격 브랜치·태그 정보는 받지 않으며 `"fetchAll": true`로 켤 수 있습니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
 `stash`, `reset`, `clean`, `rebase`를 실행하지 않습니다. 서브모듈은 기본적으로 초기화하지 않으며 `"submodules": true`로 켤 수 있습니다([설정](CONFIGURATION.md#서브모듈과-git-lfs)).
-실행 전후 상태 비교는 `python repo_cloner.py --status --config batch.json`을 사용하세요. `--fetch`를 더하면 원격의 최신 커밋까지 비교하고 `--json`은 결과를 JSON으로 출력합니다([README](../README.md#여러-pc에서-같은-구성-만들기)).
+실행 전후 상태 비교는 `python repo_cloner.py --status --config batch.json`을 사용하세요. `--fetch`를 더하면 원격의 최신 커밋까지 비교하고 `--json`은 결과를 JSON으로 출력합니다([상태 점검](STATUS.md)).
 
 실제 실행은 저장 경로에 `.repo-cloner.lock` 파일로 잠금을 잡습니다. 같은 저장 경로에서 다른 실행이 진행 중이면
 `Another repo-cloner run is using ...` 오류로 끝나며 아무것도 바꾸지 않습니다. 예약 실행이 이전 실행과 겹칠 때를 위한 것입니다.

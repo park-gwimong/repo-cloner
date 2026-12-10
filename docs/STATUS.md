@@ -1,0 +1,64 @@
+# 상태 점검 (`--status`)
+
+[README](../README.ko.md) · [여러 PC에서 같은 구성 만들기](MULTI_PC.md) · [Batch 가이드](BATCH.md) · [문제 해결](TROUBLESHOOTING.md#--status-결과-해결)
+
+`--status`는 batch와 같은 전체 설정 파일을 읽어 **설정과 로컬 폴더를 비교**합니다. 아무것도 바꾸지 않습니다.
+PC를 옮기기 전에 이 PC에만 있는 작업을 찾거나, 새 PC가 설정과 맞는지 확인할 때 사용합니다.
+
+```bash
+python repo_cloner.py --status --config batch.json
+```
+
+## 상태 표
+
+| 상태 | 의미 |
+| --- | --- |
+| `OK` | 최신 상태 (마지막 fetch 기준) |
+| `BEHIND` | 원격보다 뒤처짐. batch가 fast-forward |
+| `AHEAD` | **push하지 않은 로컬 커밋** 있음(현재 브랜치 또는 다른 로컬 브랜치). PC를 옮기기 전에 push 필요 |
+| `DIVERGED` | 로컬과 원격이 갈라짐. batch는 건너뜀 |
+| `MISSING` | 아직 clone하지 않음. batch가 clone |
+| `SKIP` | 로컬 변경·URL 불일치·detached HEAD 등. batch가 건너뛰는 사유와 같음 |
+| `WARN` | stash가 있음(이 PC에만 있음), linked worktree에 커밋하지 않은 변경, 서브모듈 미초기화, Git LFS를 쓰는데 git-lfs 미설치 등 |
+| `EXTRA` | 설정에 없는 Git 저장소, 또는 저장 경로 최상위에 있는데 어떤 source도 쓰지 않는 폴더 |
+| `PARTIAL` | 실패한 clone이 남긴 `.clone-*` 임시 폴더 |
+| `ERROR` | Git 검사 실패 |
+
+모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
+
+## 원격의 최신 커밋까지 비교 (`--fetch`)
+
+`--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
+원격의 최신 커밋까지 비교하려면 `--fetch`를 더합니다. batch가 갱신할 때와 같은 방식으로 현재 브랜치의 upstream만 fetch하고 작업 트리와 로컬 브랜치는 바꾸지 않습니다.
+batch가 건너뛸 저장소(로컬 변경, URL 불일치 등)는 fetch하지 않습니다. fetch가 실패한 저장소는 `WARN`으로 표시하고 마지막 fetch 기준으로 비교합니다.
+`"fetchAll": true`인 저장소는 다른 원격 브랜치와 새 태그 정보도 받으며, 로컬 변경으로 건너뛰는 저장소도 원격 URL이 일치하면 받습니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+
+```bash
+python repo_cloner.py --status --fetch --config batch.json
+```
+
+## JSON 출력 (`--json`)
+
+```bash
+python repo_cloner.py --status --json --config batch.json > status.json
+```
+
+`--json`은 결과를 JSON 문서 하나로 표준 출력에 쓰고 진행 줄은 표준 오류로 보냅니다. 다른 스크립트나 알림에서 읽을 때 사용합니다.
+문서에는 형식 버전 `version`(현재 1), 저장 경로 `destination`, `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`, 같은 역사의 설정 저장소 `sameHistoryAs`)가 들어 있습니다.
+종료 코드는 `--json`이 없을 때와 같습니다.
+
+## 이 PC에만 있는 작업과 EXTRA
+
+다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
+`SKIP` 저장소에도 다른 브랜치의 push 안 한 커밋과 stash가 있으면 사유 뒤에 함께 표시합니다.
+EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 중 어떤 source도 쓰지 않으면서 Git 저장소가 있는 폴더(두 단계 안)를 표시합니다.
+
+- 커밋하지 않은 변경, 어느 원격에도 없는 커밋, stash가 있으면 함께 표시합니다. 설정에 없는 저장소는 다른 PC에 없을 가능성이 높기 때문입니다.
+  폴더가 EXTRA일 때는 그런 저장소만 바로 아래 줄에 따로 나열합니다(집계의 `extra`는 폴더 하나로 셉니다).
+- 이 PC에 있는 설정 저장소 하나와 같은 역사(같은 최초 커밋)를 가지면 `shares history with <source>/<저장소> (old name or a second copy?)`를 덧붙입니다.
+  원격에서 이름이 바뀌거나 옮겨진 저장소를 batch가 새 이름으로 받은 뒤 남은 옛 폴더일 때가 많습니다. 최상위 폴더 안의 그런 저장소는 로컬 작업이 없어도 아래 줄에 나열합니다.
+  로컬 정보만 쓰므로 아직 clone되지 않은 `MISSING`과는 연결하지 않고, 같은 역사의 설정 저장소가 둘 이상(fork와 원본 등)이면 표시하지 않습니다. 상태·종료 코드·remote·폴더는 바꾸지 않습니다.
+- 설정 저장소의 linked worktree(`git worktree add`)는 저장 경로 안에 있어도 EXTRA로 보지 않습니다. 대신 어디에 있든 커밋하지 않은 변경이 있으면 원래 저장소 줄에 `WARN`으로 경로와 함께 표시합니다.
+- 저장소가 없는 일반 폴더와 `.`으로 시작하는 폴더는 표시하지 않습니다. name 필터로 제외한 저장소가 source 폴더에 있으면 EXTRA로 표시됩니다.
+
+목록 조회가 실패한 source가 있으면 최상위 검사는 건너뜁니다(어떤 폴더가 설정에 속하는지 확실하지 않기 때문입니다).

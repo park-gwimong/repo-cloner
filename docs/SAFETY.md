@@ -78,4 +78,4 @@ API 통신은 HTTPS만 허용하며 인증 정보 보호를 위해 리다이렉�
 
 TUI 최종 확인에서는 Enter/Y가 실행, N/Esc/Q가 취소입니다. batch는 확인 입력이 없습니다.
 
-[README로 돌아가기](../README.md)
+[README로 돌아가기](../README.ko.md)
