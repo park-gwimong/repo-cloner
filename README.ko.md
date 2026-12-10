@@ -233,7 +233,7 @@ batch 파일은 `"credentials": "./repositories.json"`으로 인증 파일을 �
 | `"git-credential"` | Git credential helper(Windows 자격 증명 관리자, macOS 키체인, libsecret 등, `git credential fill`) | Git이 이미 로그인 정보를 보관하고 있거나 직접 저장해 둔 모든 provider |
 
 로그인 정보는 목록을 조회하는 서비스의 호스트로만 찾습니다. `github.com`, GitLab·Bitbucket Server의 호스트, Bitbucket Cloud는 `api.bitbucket.org`입니다.
-설정에서 다른 호스트를 지정할 수 없으므로, 받은 batch 파일이 저장된 로그인 정보를 다른 곳으로 보내게 할 수 없습니다. 조회는 입력을 묻지 않으며, 저장된 값이 없으면 어느 호스트인지 알리고 멈춥니다.
+설정에서 다른 호스트를 지정할 수 없으므로, 받은 batch 파일이 저장된 로그인 정보를 다른 곳으로 보내게 할 수 없습니다. 조회는 Git의 입력 요청을 끄고 60초 제한으로 실행하며, 저장된 값이 없으면 어느 호스트인지 알리고 멈춥니다.
 이런 파일에는 비밀 값이 없으므로 dotfiles 등에 커밋해도 됩니다. [자세한 규칙과 Bitbucket Cloud 토큰 저장 방법](docs/CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom)
 
 ## 실행 옵션
