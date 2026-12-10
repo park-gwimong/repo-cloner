@@ -224,7 +224,7 @@ A batch file can point at a credentials file with `"credentials": "./repositorie
 | `--version` | print the installed version |
 | `--help` | help |
 
-`--tui`, `--batch`, `-i` and `--status` cannot be combined, and `--fetch` and `--json` need `--status`. `--status` ignores `--dry-run`: it is read-only without `--fetch`, and with `--fetch` it fetches either way. The TUI accepts only a credentials file; a full configuration with `sources` ends with an error there, so run it with `--batch`, `-i` or `--status`.
+`--tui`, `--batch`, `-i` and `--status` cannot be combined, and `--fetch` and `--json` need `--status`. `--status` cannot be combined with `--dry-run` either (exit code 2): it already changes no worktree, and `--fetch` would fetch regardless. The TUI accepts only a credentials file; a full configuration with `sources` ends with an error there, so run it with `--batch`, `-i` or `--status`.
 
 ## Safe updates and exit codes
 

@@ -235,7 +235,7 @@ batch 파일은 `"credentials": "./repositories.json"`으로 인증 파일을 �
 | `--help` | 도움말 |
 
 `--tui`, `--batch`, `-i`, `--status`는 함께 사용할 수 없고, `--fetch`와 `--json`은 `--status` 없이 쓸 수 없습니다.
-`--status`는 `--dry-run`을 무시합니다. `--fetch`가 없으면 원래 읽기 전용이고, `--fetch`를 주면 `--dry-run`이 있어도 fetch합니다.
+`--status`는 `--dry-run`과도 함께 쓸 수 없습니다(종료 코드 2). 원래 worktree를 바꾸지 않고, `--fetch`는 `--dry-run`과 상관없이 fetch하기 때문입니다.
 TUI는 인증 전용 형식만 받습니다. `sources`가 있는 전체 설정 파일은 오류로 끝나므로 `--batch`, `-i`, `--status`로 실행하세요.
 
 ## 안전한 갱신과 종료 코드
