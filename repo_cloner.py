@@ -2383,7 +2383,7 @@ def main() -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="List clone/update candidates without Git or temporary directories",
+        help="List clone/update candidates without Git or temporary directories (not with --status)",
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
@@ -2413,6 +2413,10 @@ def main() -> int:
     args = parser.parse_args()
     if (args.fetch or args.json) and not args.status:
         parser.error("--fetch and --json require --status")
+    if args.status and args.dry_run:
+        # Silently ignoring it would look like a promise that --fetch does not keep.
+        parser.error("--dry-run cannot be combined with --status; --status already changes no worktree "
+                     "(only --fetch updates remote-tracking refs)")
     try:
         if args.status:
             if not args.json:

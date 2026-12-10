@@ -5,18 +5,19 @@
 
 ## Unreleased
 
+### 변경
+
+- `--status --dry-run`은 이제 사용법 오류(종료 코드 2)입니다. 이전에는 `--dry-run`을 조용히 무시했고, `--fetch`와 함께 주면 fetch가 그대로 실행되어 "아무것도 하지 않는다"는 뜻으로 오해할 수 있었습니다.
+- 태그를 push하면 CHANGELOG의 해당 버전 절을 본문으로 GitHub Release를 만드는 `release` workflow 추가.
+- CI에 린트(ruff)와 브랜치 보호용 `passed` 검사 추가. 이슈 양식을 입력 폼으로 바꿈.
+- 내부 계획 문서(`docs/superpowers/`)를 저장소에서 제외.
+
 ### 문서
 
 - README를 영어(`README.md`, 기본)와 한국어(`README.ko.md`)로 나누고 소개·설치·빠른 시작 중심으로 줄임. TUI 사용법, 여러 PC 구성과 dotfiles 연동, `--status` 상세는 `docs/TUI.md`, `docs/MULTI_PC.md`, `docs/STATUS.md`로 옮김.
 - 코드와 맞지 않던 옵션 설명 수정: `--config`·`--destination`이 batch·`-i`·`--status`에서 갖는 의미, `--status`와 `--dry-run`의 관계, `--fetch`·`--json`은 `--status`가 필요함.
 - Bitbucket Cloud Access Token(`username` 없이 Bearer)과 계정 API 토큰의 차이, GitHub 개인 계정의 `affiliation`, 실행 뒤에도 남는 `.repo-cloner.lock` 파일 안내 추가.
 - 기여 안내를 영어(`CONTRIBUTING.md`)와 한국어(`CONTRIBUTING.ko.md`)로 제공. 보안 정책(`SECURITY.md`)과 행동 강령(`CODE_OF_CONDUCT.md`) 추가.
-
-### 변경
-
-- 태그를 push하면 CHANGELOG의 해당 버전 절을 본문으로 GitHub Release를 만드는 `release` workflow 추가.
-- CI에 린트(ruff)와 브랜치 보호용 `passed` 검사 추가. 이슈 양식을 입력 폼으로 바꿈.
-- 내부 계획 문서(`docs/superpowers/`)를 저장소에서 제외.
 
 ## [0.8.0] - 2026-12-09
 
