@@ -55,7 +55,8 @@ def _run_git_process(command, **kwargs):
         # Nobody can answer a prompt: fail instead of waiting for one forever.
         from repo_cloner_progress import noninteractive_environment
 
-        kwargs.setdefault("stdin", subprocess.DEVNULL)
+        if "input" not in kwargs:
+            kwargs.setdefault("stdin", subprocess.DEVNULL)
         kwargs["env"] = noninteractive_environment(kwargs.get("cwd"), ssh_commands, keepalive=True)
     return subprocess.run(command, **kwargs)
 
@@ -226,8 +227,9 @@ def _git(
     read_only: bool = False,
     extra_config: tuple[str, ...] = (),
     check: bool = True,
+    input: str | None = None,
 ) -> subprocess.CompletedProcess:
-    """Run Git from one absolute cwd without invoking a shell."""
+    """Run Git from one absolute cwd without invoking a shell; input, if given, is its standard input."""
     target_abs = Path(os.path.abspath(os.fspath(target)))
     # A repository's own config may name a command to run as core.fsmonitor;
     # never run it, just as saved hooks are never run.
@@ -249,6 +251,7 @@ def _git(
             text=True,
             encoding="utf-8",
             errors="surrogateescape",
+            **({} if input is None else {"input": input}),
         )
     except FileNotFoundError:
         raise ClonerError("Git was not found in PATH. Install Git first.") from None
@@ -1531,33 +1534,99 @@ def _root_commits(target: Path) -> frozenset[str]:
         return frozenset()
 
 
-def _history_matcher(configured: list[tuple[str, Path]]):
-    """Return match(target): the one configured repository that shares target's history, if exactly one does.
+def _advertised_objects(url: str) -> frozenset[str]:
+    """Branch and tag tips the remote at url advertises; empty when it cannot be asked.
+
+    One round trip that downloads nothing. It runs where clone would, so the same Git
+    configuration and credentials apply.
+    """
+    if _remote_identity(url) is None:
+        return frozenset()
+    try:
+        result = _run_git_process(["git", "ls-remote", "--heads", "--tags", "--", url], check=True, shell=False,
+                                  capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+    except (OSError, subprocess.CalledProcessError):
+        return frozenset()
+    return frozenset(fields[0] for line in _git_stdout(result).splitlines()
+                     if (fields := line.split()) and _OID_RE.fullmatch(fields[0]))
+
+
+def _stored_objects(target: Path, oids: frozenset[str]) -> frozenset[str]:
+    """Which of oids are commits or tags already stored in target. Reads only what is on disk."""
+    try:
+        # A partial clone downloads an object it lacks when asked about it: never cause that.
+        if _git_optional(target, ["config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$"],
+                         None, expected_exit_codes=(1,)):
+            return frozenset()
+        result = _git(target, ["cat-file", "--batch-check"], read_only=True,
+                      input="".join(f"{oid}\n" for oid in sorted(oids)))
+    except ClonerError:
+        return frozenset()
+    return frozenset(fields[0] for line in _git_stdout(result).splitlines()
+                     if len(fields := line.split()) == 3 and fields[1] in ("commit", "tag"))
+
+
+class _HistoryMatcher:
+    """Names the configured repository that an unconfigured one shares its history with.
 
     A repository renamed or moved on the remote is cloned again under its new name and
-    leaves the old folder behind; this names the new one without touching either. The
-    configured histories are read only when the first candidate asks, so a run without
-    EXTRA repositories costs nothing. Several matches (a fork next to its upstream) say nothing.
-    """
-    known: list[tuple[str, frozenset[str]]] | None = None
+    leaves the old folder behind; this names the new one without touching either. Cloned
+    repositories are compared by root commit. Their histories are read only when the first
+    candidate asks, so a run without EXTRA repositories costs nothing. Several matches
+    (a fork next to its upstream) say nothing.
 
-    def match(target: Path) -> str | None:
-        nonlocal known
+    pending lists configured repositories that are not cloned yet and is given only with
+    --fetch. When no cloned repository matches, their remotes are asked once for their
+    branch and tag tips; a candidate that already stores one of those commits is the old
+    copy. Nothing is downloaded, so a copy older than every tip stays unexplained.
+    """
+
+    def __init__(self, configured: list[tuple[str, Path]], pending: list[tuple[str, str]] | None = None):
+        self._configured = configured  # (label, path); filled by the caller before the first match
+        self._pending = pending        # (label, URL)
+        self._roots: list[tuple[str, frozenset[str]]] | None = None
+        self._tips: list[tuple[str, frozenset[str]]] | None = None
+        self._not_cloned: set[str] = set()
+
+    def __call__(self, target: Path) -> str | None:
+        """The one configured repository that shares target's history, if exactly one does."""
         if not _is_worktree_root(target):
             return None
         roots = _root_commits(target)
         if not roots:
             return None
-        if known is None:
-            known = [(label, found) for label, path in configured
-                     if _is_worktree_root(path) and (found := _root_commits(path))]
-        labels = {label for label, found in known if found & roots}
-        return labels.pop() if len(labels) == 1 else None
-    return match
+        if self._roots is None:
+            self._roots = [(label, found) for label, path in self._configured
+                           if _is_worktree_root(path) and (found := _root_commits(path))]
+        labels = {label for label, found in self._roots if found & roots}
+        if labels or not self._pending:
+            return labels.pop() if len(labels) == 1 else None
+        labels = self._pending_matches(target)
+        if len(labels) != 1:
+            return None
+        self._not_cloned |= labels
+        return labels.pop()
 
+    def _pending_matches(self, target: Path) -> set[str]:
+        if self._tips is None:
+            print(f"Status: asking the remote of each repository that is not cloned yet ({len(self._pending)}) "
+                  "for its branch and tag tips, to explain EXTRA repositories", flush=True)
+            # This is only a hint: never wait for a credential or host-key prompt, terminal or not.
+            token = _unattended.set({}) if _unattended.get() is None else None
+            try:
+                self._tips = [(label, tips) for label, url in self._pending if (tips := _advertised_objects(url))]
+            finally:
+                if token is not None:
+                    _unattended.reset(token)
+        if not self._tips:
+            return set()
+        stored = _stored_objects(target, frozenset().union(*(tips for _, tips in self._tips)))
+        return {label for label, tips in self._tips if tips & stored}
 
-def _history_note(label: str) -> str:
-    return f"shares history with {label} (old name or a second copy?)"
+    def note(self, label: str) -> str:
+        if label in self._not_cloned:
+            return f"shares history with {label}, which is not cloned yet (old name?)"
+        return f"shares history with {label} (old name or a second copy?)"
 
 
 def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, match,
@@ -1576,7 +1645,7 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, mat
         if _present(child / ".git"):
             same = match(child)
             detail = "; ".join(["Git repository not in this configuration",
-                                *([_history_note(same)] if same else []), *_unconfigured_work(child)])
+                                *([match.note(same)] if same else []), *_unconfigured_work(child)])
         else:
             # Old layouts nest repositories one or two levels down.
             found = [repo for repo in _find_repositories(child, 2) if _real_key(repo) not in worktrees]
@@ -1589,7 +1658,7 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, mat
                 matching += bool(repo_same)
                 if notes or repo_same:
                     inner.append(("/".join(repo.relative_to(root).parts),
-                                  "; ".join([*([_history_note(repo_same)] if repo_same else []), *notes]),
+                                  "; ".join([*([match.note(repo_same)] if repo_same else []), *notes]),
                                   repo, repo_same))
             summary = "".join([f"; {local} with local-only work" if local else "",
                                f"; {matching} matching configured repositories" if matching else ""])
@@ -1626,7 +1695,8 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
     targets = set()
     parents = {}
     configured: list[tuple[str, Path]] = []
-    match = _history_matcher(configured)
+    pending: list[tuple[str, str]] = []  # not cloned yet; their remotes may explain an EXTRA repository
+    match = _HistoryMatcher(configured, pending if fetch else None)
     worktrees: set[str] = set()  # linked worktrees of configured repositories: part of them, not EXTRA
     # Without a terminal nobody can answer a Git or SSH prompt during the fetch.
     token = _unattended.set({}) if fetch and not _is_terminal(sys.stdin) else None
@@ -1645,6 +1715,8 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
             counts[state] += 1
             emit(state, f"{label}/{repo.name}", detail, target)
             configured.append((f"{label}/{repo.name}", target))
+            if state == "missing":
+                pending.append((f"{label}/{repo.name}", repo.url))
             targets.add(_normalize_path(target))
             parents.setdefault(_normalize_path(parent), (parent, label))
     finally:
@@ -1667,7 +1739,7 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
                 state = "extra"
                 same = match(child)
                 detail = "; ".join(["Git repository not in this configuration",
-                                    *([_history_note(same)] if same else []), *_unconfigured_work(child)])
+                                    *([match.note(same)] if same else []), *_unconfigured_work(child)])
             else:
                 continue
             counts[state] += 1
