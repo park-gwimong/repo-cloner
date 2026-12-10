@@ -356,6 +356,150 @@ class StatusTests(GitTestCase):
         self.assertEqual(entries["team/old-name"]["sameHistoryAs"], "team/target")
         self.assertNotIn("sameHistoryAs", entries["team/target"])
 
+    # A repository renamed on the remote that this PC has not cloned under the new name yet:
+    # the configuration lists it as MISSING and the old folder is an EXTRA.
+
+    def renamed_remote(self):
+        """A second remote with a history of its own, and the clone that pushes to it."""
+        root = self.fixture.root
+        remote, writer = root / "renamed.git", root / "renamed-writer"
+        self.fixture.git(root, "init", "--bare", str(remote))
+        self.fixture.git(root, "init", str(writer))
+        self.fixture.git(writer, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.commit_in(writer, "renamed.txt")
+        self.fixture.git(writer, "remote", "add", "origin", str(remote))
+        self.fixture.git(writer, "push", "-u", "origin", "main")
+        self.fixture.git(remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        return remote, writer
+
+    def renamed_status(self, remote, *, fetch=True, names=("new-name",), json_out=None):
+        source = self.team_source()
+        source["repositories"] += [{"name": name, "url": str(remote)} for name in names]
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [source]}), encoding="utf-8")
+        return self.run_quiet(app.run, config, status=True, fetch=fetch, json_out=json_out)
+
+    def clone_of(self, remote, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.fixture.git(path.parent, "clone", "--branch", "main", str(remote), str(path))
+        return path
+
+    def git_commands(self):
+        """Record every Git command the tool runs while the returned patch is active."""
+        commands = []
+        real = app._run_git_process
+
+        def spy(command, **kwargs):
+            commands.append(command)
+            return real(command, **kwargs)
+        return commands, patch.object(app, "_run_git_process", side_effect=spy)
+
+    MISSING_HINT = "shares history with team/new-name, which is not cloned yet (old name?)"
+
+    def test_fetch_names_the_missing_repository_an_extra_was_cloned_from(self):
+        remote, _ = self.renamed_remote()
+        self.clone_of(remote, self.team / "old-name")
+        code, output = self.renamed_status(remote)
+        self.assertEqual(code, 1)
+        self.assertIn(f"EXTRA    team/old-name | Git repository not in this configuration; {self.MISSING_HINT}",
+                      self.line(output, "old-name"))
+        self.assertIn("MISSING  team/new-name | not cloned yet; batch will clone it", output)
+        # The hint changes no state or count.
+        self.assertIn("missing=1", output)
+        self.assertIn("extra=1", output)
+
+    def test_missing_remotes_are_asked_only_with_fetch(self):
+        remote, _ = self.renamed_remote()
+        self.clone_of(remote, self.team / "old-name")
+        commands, spying = self.git_commands()
+        with spying:
+            code, output = self.renamed_status(remote, fetch=False)
+        self.assertNotIn("shares history", output)
+        self.assertFalse([command for command in commands if "ls-remote" in command])
+
+    def test_missing_remotes_are_not_asked_without_an_unexplained_extra(self):
+        remote, _ = self.renamed_remote()
+        # This copy is explained by a repository that is already cloned, so nothing is left to ask.
+        self.old_copy(self.team / "old-name")
+        commands, spying = self.git_commands()
+        with spying:
+            code, output = self.renamed_status(remote)
+        self.assertIn("shares history with team/target (old name or a second copy?)", self.line(output, "old-name"))
+        self.assertFalse([command for command in commands if "ls-remote" in command])
+
+    def test_hint_survives_new_commits_when_a_tag_still_points_into_the_copy(self):
+        remote, writer = self.renamed_remote()
+        self.fixture.git(writer, "tag", "v1")
+        self.fixture.git(writer, "push", "origin", "v1")
+        self.clone_of(remote, self.team / "old-name")
+        self.commit_in(writer, "later.txt")
+        self.fixture.git(writer, "push", "origin", "main")
+        code, output = self.renamed_status(remote)
+        self.assertIn(self.MISSING_HINT, self.line(output, "old-name"))
+
+    def test_no_hint_when_every_advertised_ref_is_newer_than_the_copy(self):
+        # Nothing on disk proves the link without downloading history, so nothing is claimed.
+        remote, writer = self.renamed_remote()
+        self.clone_of(remote, self.team / "old-name")
+        self.commit_in(writer, "later.txt")
+        self.fixture.git(writer, "push", "origin", "main")
+        code, output = self.renamed_status(remote)
+        self.assertNotIn("shares history", output)
+
+    def test_no_hint_when_several_missing_repositories_match(self):
+        remote, _ = self.renamed_remote()
+        self.clone_of(remote, self.team / "old-name")
+        code, output = self.renamed_status(remote, names=("new-name", "mirror"))
+        self.assertNotIn("shares history", output)
+
+    def test_missing_remote_that_cannot_be_reached_gives_no_hint_and_no_error(self):
+        remote, _ = self.renamed_remote()
+        self.clone_of(remote, self.team / "old-name")
+        code, output = self.renamed_status(self.fixture.root / "gone.git")
+        self.assertEqual(code, 1)
+        self.assertNotIn("shares history", output)
+        self.assertIn("error=0", output)
+        self.assertIn("EXTRA    team/old-name | Git repository not in this configuration", output)
+
+    def test_missing_hint_reaches_top_level_copies_and_the_json_report(self):
+        remote, _ = self.renamed_remote()
+        self.clone_of(remote, self.dest / "loose-copy")
+        report = io.StringIO()
+        code, output = self.renamed_status(remote, json_out=report)
+        entries = {entry["name"]: entry for entry in json.loads(report.getvalue())["entries"]}
+        self.assertEqual(entries["loose-copy"]["sameHistoryAs"], "team/new-name")
+        self.assertIn(self.MISSING_HINT, entries["loose-copy"]["detail"])
+        self.assertEqual(entries["team/new-name"]["state"], "missing")
+
+    def test_a_partial_clone_is_never_asked_for_objects_it_might_download(self):
+        # Looking up a commit in a partial clone can fetch it from its remote: that would change the copy.
+        remote, _ = self.renamed_remote()
+        copy = self.clone_of(remote, self.team / "old-name")
+        self.fixture.git(copy, "config", "remote.origin.promisor", "true")
+        commands, spying = self.git_commands()
+        with spying:
+            code, output = self.renamed_status(remote)
+        self.assertNotIn("shares history", output)
+        self.assertFalse([command for command in commands if "cat-file" in command])
+
+    def test_asking_missing_remotes_never_waits_for_a_prompt_even_at_a_terminal(self):
+        remote, _ = self.renamed_remote()
+        self.clone_of(remote, self.team / "old-name")
+        seen = []
+        real = app.subprocess.run
+
+        def spy(command, **kwargs):
+            if "ls-remote" in command:
+                seen.append(kwargs.get("env") or {})
+            return real(command, **kwargs)
+        # At a terminal the fetch itself may prompt; the hint is not worth a question.
+        with patch.object(app.subprocess, "run", side_effect=spy), \
+                patch.object(app, "_is_terminal", return_value=True):
+            code, output = self.renamed_status(remote)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].get("GIT_TERMINAL_PROMPT"), "0")
+        self.assertIn(self.MISSING_HINT, output)
+
     def test_linked_worktrees_of_a_configured_repository_are_not_extra(self):
         # Agents and people add worktrees next to a clone; they are part of it, not drift.
         self.fixture.git(self.target, "worktree", "add", "-b", "feature", str(self.team / "target-feature"))
