@@ -119,4 +119,4 @@ Windows에서는 Git 내장 SSH와 Windows OpenSSH가 다를 수 있으므로 Gi
 10초 이상 출력이 없는 경우 대시보드는 마지막 출력 이후 시간을 표시합니다. 출력이 없다는 이유만으로
 인증 대기라고 단정하지 않습니다. 네트워크·서버·사용자 정의 credential helper 지연도 가능하며 Q로 중단할 수 있습니다.
 
-[README로 돌아가기](../README.md)
+[README로 돌아가기](../README.ko.md)

@@ -1,6 +1,6 @@
 # 설정 파일 레퍼런스
 
-[README](../README.md) · [batch 실행](BATCH.md) · [JSON 예제](../examples/README.md)
+[README](../README.ko.md) · [batch 실행](BATCH.md) · [JSON 예제](../examples/README.md)
 
 ## 두 가지 설정 형식
 
