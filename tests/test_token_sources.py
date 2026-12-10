@@ -54,8 +54,9 @@ class Process:
 
 def alive(pid):
     if os.name == "nt":
-        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
-        return str(pid) in listed.stdout
+        # Bytes: when nothing matches, the message is in the system's language and code page.
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True)
+        return str(pid).encode() in listed.stdout
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
