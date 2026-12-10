@@ -1,15 +1,15 @@
-## 변경 내용
+## What changes
 
-해결하는 문제와 변경 후 동작을 설명해주세요.
+The problem this solves and the behavior after the change. English or Korean is fine (한국어로 작성해도 됩니다).
 
-## 검증
+## How it was checked
 
-실행한 명령과 결과를 적어주세요.
+The commands you ran and their results.
 
-## 호환성 및 관련 이슈
+## Compatibility and related issues
 
-옵션·경로·설정·인증 권한 변경이 있으면 설명해주세요.
+Describe any change to options, destination paths, configuration fields or required token permissions, and link related issues.
 
-- [ ] 관련 테스트 또는 문서·예제 검증을 완료했습니다.
-- [ ] 필요한 README/docs/examples/CHANGELOG를 갱신했습니다.
-- [ ] 비밀 값과 로컬 설정 파일을 포함하지 않았습니다.
+- [ ] Tests, or the documentation and example checks, pass (`python -m unittest discover -s tests`, `ruff check .`).
+- [ ] README (both languages), docs, examples and CHANGELOG are updated where needed.
+- [ ] No secrets or local configuration files are included.
