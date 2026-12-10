@@ -4,8 +4,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
-from repo_cloner_tui import TerminalUI
+from repo_cloner import core as app
+from repo_cloner.tui import TerminalUI
 
 
 class WorkspaceTests(unittest.TestCase):

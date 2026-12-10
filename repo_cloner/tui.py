@@ -218,8 +218,9 @@ class TerminalUI:
 
     def configure(self, credentials, config_path, destination=None):
         """Build an in-memory job. Only authentication is read from JSON."""
-        from repo_cloner import (ClonerError, folder_name, _credentials_for, _remote_identity, available_workspaces,
-                                 github_account)
+        from .base import ClonerError, folder_name
+        from .logins import _credentials_for
+        from .core import _remote_identity, available_workspaces, github_account
         from urllib.parse import urlsplit
 
         looked_up = {}
@@ -348,7 +349,8 @@ class TerminalUI:
 
     def save_batch(self, export, default_path):
         """Offer to save the selection as a batch file; skipping never stops the run."""
-        from repo_cloner import ClonerError, write_batch
+        from .base import ClonerError
+        from .export import write_batch
 
         def batch_path(value):
             if any(ord(char) < 32 for char in value):

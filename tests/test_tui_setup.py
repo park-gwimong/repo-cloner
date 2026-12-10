@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import repo_cloner as app
-from repo_cloner_tui import TerminalUI
+from repo_cloner import core as app
+from repo_cloner.tui import TerminalUI
 
 
 class SetupTests(unittest.TestCase):
@@ -117,7 +117,7 @@ class SetupTests(unittest.TestCase):
         ui = Mock()
         ui.configure.return_value = {"sources": []}
         with patch("sys.argv", ["repo-cloner", "--config", str(self.path), "--dry-run"]), \
-                patch("repo_cloner_tui.TerminalUI", return_value=ui), \
+                patch("repo_cloner.tui.TerminalUI", return_value=ui), \
                 patch.object(app, "run", return_value=0) as run:
             self.assertEqual(app.main(), 0)
         ui.configure.assert_called_once_with(self.credentials, self.path, None)
@@ -125,7 +125,7 @@ class SetupTests(unittest.TestCase):
 
     def test_cli_batch_does_not_open_tui(self):
         with patch("sys.argv", ["repo-cloner", "--batch"]), \
-                patch("repo_cloner_tui.TerminalUI") as ui, \
+                patch("repo_cloner.tui.TerminalUI") as ui, \
                 patch.object(app, "run", return_value=0):
             self.assertEqual(app.main(), 0)
         ui.assert_not_called()
@@ -134,7 +134,7 @@ class SetupTests(unittest.TestCase):
         ui = Mock()
         ui.configure.side_effect = KeyboardInterrupt
         with patch("sys.argv", ["repo-cloner", "--config", str(self.path)]), \
-                patch("repo_cloner_tui.TerminalUI", return_value=ui), \
+                patch("repo_cloner.tui.TerminalUI", return_value=ui), \
                 patch.object(app, "run") as run, redirect_stderr(io.StringIO()):
             self.assertEqual(app.main(), 130)
         run.assert_not_called()

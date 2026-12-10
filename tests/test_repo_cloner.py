@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 def bb_item(name="repo", protocol="ssh"):

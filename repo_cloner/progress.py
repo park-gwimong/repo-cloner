@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from repo_cloner_tui import clipped
+from .tui import clipped
 
 
 def noninteractive_environment(cwd, ssh_commands, keepalive=False):

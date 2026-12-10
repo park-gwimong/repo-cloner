@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 class ProjectProgressTests(unittest.TestCase):

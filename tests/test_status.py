@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 from test_repo_cloner import GitFixture
 
 
@@ -727,7 +727,7 @@ class StatusTests(GitTestCase):
 
     def test_cli_status_mode(self):
         with patch("sys.argv", ["repo-cloner", "--status", "--config", "batch.json"]), \
-                patch("repo_cloner_tui.TerminalUI") as ui, \
+                patch("repo_cloner.tui.TerminalUI") as ui, \
                 patch.object(app, "run", return_value=0) as run:
             self.assertEqual(app.main(), 0)
         ui.assert_not_called()

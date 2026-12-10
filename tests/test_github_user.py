@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-import repo_cloner as app
-from repo_cloner_tui import TerminalUI
+from repo_cloner import core as app
+from repo_cloner.tui import TerminalUI
 
 
 class GitHubUserTests(unittest.TestCase):

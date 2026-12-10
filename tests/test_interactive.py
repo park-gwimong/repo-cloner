@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 class InteractiveTests(unittest.TestCase):

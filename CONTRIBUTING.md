@@ -62,7 +62,7 @@ State compatibility changes and new token scope requirements, and link related i
 
 ## Releasing
 
-The version lives in one place: `__version__` in `repo_cloner.py`. pyproject.toml reads it.
+The version lives in one place: `__version__` in `repo_cloner/_version.py`. pyproject.toml reads it.
 
 1. Raise `__version__` and move the `Unreleased` entries in CHANGELOG.md under `## [x.y.z] - YYYY-MM-DD`.
 2. Merge to main, then tag that commit and push the tag.
