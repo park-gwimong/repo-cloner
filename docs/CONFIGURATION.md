@@ -129,11 +129,16 @@ include 이름의 `*`, `?`, `[`는 glob이 아닌 문자로 처리되도록 `[*]
 
 - **조회하는 호스트는 provider가 정합니다.** `github`·`github-user`는 `github.com`(`apiUrl`을 바꾸면 그 호스트), `gitlab`·`bitbucket-server`는 `baseUrl`의 호스트, `bitbucket-cloud`는 `api.bitbucket.org`입니다.
   설정에서 다른 호스트를 지정하는 방법은 없습니다. 그래서 공유받은 설정 파일이 이 PC에 저장된 로그인 정보를 다른 서버로 보내게 할 수 없습니다.
-- 읽은 값은 직접 적은 `token`과 똑같이 쓰입니다. `git-credential`이 돌려준 사용자 이름은 Bitbucket Cloud에서만 `username`으로 쓰고(Basic 인증), 사용자 이름이 Bitbucket의 Access Token용 Git 사용자 이름인 `x-token-auth`이면 토큰만 Bearer로 보냅니다.
-  `username`을 함께 적으면 그 이름으로 저장된 로그인 정보를 고릅니다.
-- 조회는 입력을 묻지 않습니다(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`). 저장된 값이 없으면 호스트 이름과 함께 오류로 끝나고, gh와 Git이 낸 출력은 표시하지 않습니다.
+  URL의 호스트는 영문·숫자·`.`·`-`로 된 이름(필요하면 `:포트`)이어야 합니다. `user@` 형태, 퍼센트 인코딩, IPv6 주소는 거부합니다. 조회하는 이름과 실제로 접속하는 이름이 달라질 여지를 없애기 위해서입니다.
+  GitHub CLI는 `github.com`과 `ghe.com` tenant의 하위 도메인에 대해서도 그 호스트의 로그인으로 답합니다. 그래서 이 계열에서는 `github.com`·`api.github.com`, `<tenant>.ghe.com`·`api.<tenant>.ghe.com`만 받고 다른 하위 도메인은 거부합니다.
+- 읽은 값은 직접 적은 `token`과 똑같이 쓰입니다. `git-credential`이 돌려준 사용자 이름은 Bitbucket Cloud에서만 `username`으로 쓰고(Basic 인증), 사용자 이름이 Bitbucket의 Access Token용 Git 사용자 이름인 `x-token-auth`이면 저장된 이름이든 직접 적은 이름이든 토큰만 Bearer로 보냅니다.
+  한 호스트에 로그인 정보가 여러 개 저장되어 있으면 `username`을 함께 적어 그 이름의 것을 고릅니다. 인증 파일에 적은 `username`은 모든 provider에서 고르는 데 쓰이고, API 인증에는 위 규칙대로 Bitbucket Cloud에서만 쓰입니다. source에 직접 적은 `username`은 고르는 데에도, 기존 규칙대로 API 인증(Basic)에도 쓰입니다.
+- 조회는 Git과 Git Credential Manager의 입력 요청을 끄고 실행합니다(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`). 저장된 값이 없으면 호스트 이름과 함께 오류로 끝나고, gh와 Git이 낸 출력은 표시하지 않습니다.
+  60초 안에 답이 없으면 gh/Git과 그것이 실행한 helper까지 종료하고 오류로 끝납니다. 브라우저 로그인이나 비밀번호 관리자 잠금 해제처럼 helper가 직접 띄우는 창은 막지 못합니다.
   Git Credential Manager는 저장된 값을 그대로 읽기만 하도록 `GCM_PROVIDER=generic`으로 호출합니다. 환경변수로 직접 지정한 값이 있으면 그 값을 따릅니다.
-- 실행한 폴더가 어떤 저장소 안이어도 그 저장소의 Git 설정(`credential.helper` 등)은 읽지 않습니다. 사용자·시스템 설정의 helper만 씁니다.
+- 실행한 폴더가 어떤 저장소 안이어도 그 저장소의 Git 설정(`credential.helper` 등)은 읽지 않습니다. Git이 hook이나 alias에 넘기는 `GIT_DIR` 같은 환경변수도 조회할 때는 지웁니다. 사용자·시스템 설정의 helper만 씁니다.
+- 환경변수의 GitHub 토큰은 그 토큰이 속한 호스트에만 씁니다. `GH_TOKEN`·`GITHUB_TOKEN`은 `github.com`을 조회할 때만 gh에 전달하고, `GH_ENTERPRISE_TOKEN`·`GITHUB_ENTERPRISE_TOKEN`은 전달하지 않습니다. gh가 이 값들을 호스트를 가리지 않고 돌려주기 때문입니다. GitHub Enterprise Server는 `gh auth login --hostname <호스트>`로 저장한 로그인을 씁니다.
+- 어느 호스트에나 같은 값을 답하도록 직접 만든 credential helper는 여기서도 그렇게 답합니다. Git으로 HTTPS 저장소를 받을 때와 같은 조건입니다.
 - 같은 호스트는 한 번의 실행에서 한 번만 조회합니다. `git` provider는 조회하지 않습니다.
 - TUI의 인증 파일에도 쓸 수 있습니다(`{"tokenFrom": "gh"}`). provider를 고른 뒤 그 호스트로 조회합니다.
 

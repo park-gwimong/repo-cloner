@@ -222,7 +222,7 @@ Instead of `token`, a credentials file or a source can say where the token is al
 | `"gh"` | the GitHub CLI, as `gh auth token` | GitHub sources, after `gh auth login` |
 | `"git-credential"` | Git's credential helpers (Windows Credential Manager, macOS Keychain, libsecret and others), as `git credential fill` | any provider whose login Git already stores, or one you store yourself |
 
-The login is looked up only for the service being listed: `github.com`, the host of your GitLab or Bitbucket Server, or `api.bitbucket.org` for Bitbucket Cloud. A configuration cannot name another host, so a batch file you were given cannot send a stored login somewhere else. The lookup never prompts; when nothing is stored the run stops and says for which host. Such a file holds no secret and can be committed, for example to dotfiles. [Details and storing a Bitbucket Cloud token](docs/CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom).
+The login is looked up only for the service being listed: `github.com`, the host of your GitLab or Bitbucket Server, or `api.bitbucket.org` for Bitbucket Cloud. A configuration cannot name another host, so a batch file you were given cannot send a stored login somewhere else. The lookup runs with Git's prompts switched off and a 60-second limit; when nothing is stored the run stops and says for which host. Such a file holds no secret and can be committed, for example to dotfiles. [Details and storing a Bitbucket Cloud token](docs/CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom).
 
 ## Options
 
