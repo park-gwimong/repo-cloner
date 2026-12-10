@@ -1225,7 +1225,7 @@ def batch_export(root: Path, protocol: str, credentials: Path | None,
     projects/accounts without a repository list, so later repositories are included.
     """
     groups: dict[int, list[Repository]] = {}
-    for (repo, _parent, _label), origin in zip(tasks, origins):
+    for (repo, _parent, _label), origin in zip(tasks, origins, strict=True):
         groups.setdefault(origin, []).append(repo)
     sources = []
     whole_sources = []
@@ -2067,27 +2067,27 @@ def _check_fields(config: dict) -> None:
 
     Runs after the dedicated checks, whose messages say more for fields known elsewhere.
     """
-    for field in config:
-        if field not in _TOP_LEVEL_FIELDS:
-            raise _unknown_field(field, _TOP_LEVEL_FIELDS, f"configuration field {field!r}")
+    for key in config:
+        if key not in _TOP_LEVEL_FIELDS:
+            raise _unknown_field(key, _TOP_LEVEL_FIELDS, f"configuration field {key!r}")
     every_provider = frozenset().union(*_PROVIDER_FIELDS.values())
     for source in config.get("sources") or ():
         name = source.get("name")
         own = _PROVIDER_FIELDS.get(source.get("provider"))
         if own is None:
             continue  # An unknown provider has its own error when the source is listed.
-        for field in source:
-            if field in _SOURCE_FIELDS or field in own:
+        for key in source:
+            if key in _SOURCE_FIELDS or key in own:
                 continue
-            if field in every_provider:
-                raise ClonerError(f"Field {field!r} is not used by provider {source['provider']} (source {name!r})")
-            raise _unknown_field(field, _SOURCE_FIELDS | own, f"field {field!r} in source {name!r}")
+            if key in every_provider:
+                raise ClonerError(f"Field {key!r} is not used by provider {source['provider']} (source {name!r})")
+            raise _unknown_field(key, _SOURCE_FIELDS | own, f"field {key!r} in source {name!r}")
         entries = source.get("repositories") if source.get("provider") == "git" else None
         for entry in entries if isinstance(entries, list) else ():
-            for field in entry if isinstance(entry, dict) else ():
-                if field not in _REPOSITORY_FIELDS:
-                    raise _unknown_field(field, _REPOSITORY_FIELDS,
-                                         f"field {field!r} in repository {entry.get('name')!r} of source {name!r}")
+            for key in entry if isinstance(entry, dict) else ():
+                if key not in _REPOSITORY_FIELDS:
+                    raise _unknown_field(key, _REPOSITORY_FIELDS,
+                                         f"field {key!r} in repository {entry.get('name')!r} of source {name!r}")
 
 
 def run(config_path: Path, dry_run: bool = False, destination: Path | None = None,

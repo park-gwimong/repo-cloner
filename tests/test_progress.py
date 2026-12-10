@@ -89,7 +89,7 @@ class ProjectProgressTests(unittest.TestCase):
             source = dict(self.source, provider=provider, baseUrl='https://example.com')
             with self.subTest(provider=provider), patch.object(app.Api, 'get',
                     return_value={'values': [], 'isLastPage': True}) as get:
-                for child, parts in app._project_sources(source):
+                for child, _parts in app._project_sources(source):
                     list(app.repositories(child, 'ssh'))
                 self.assertEqual(get.call_count, 2)
                 urls = [call.args[0] for call in get.call_args_list]

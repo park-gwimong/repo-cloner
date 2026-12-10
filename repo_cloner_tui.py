@@ -290,7 +290,8 @@ class TerminalUI:
 
                     def repo_name(value):
                         folder(value)
-                        if any(r["name"].casefold() == value.casefold() for r in entries):
+                        # Called only while this source's entries are being collected.
+                        if any(r["name"].casefold() == value.casefold() for r in entries):  # noqa: B023
                             raise ValueError("Repository folder name is already used.")
 
                     name = self.edit("Repository folder name", validator=repo_name)
