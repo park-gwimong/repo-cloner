@@ -1,5 +1,11 @@
 name: tests
-on: [push, pull_request]
+# A pull request is tested once, by pull_request. push covers main and version tags, so a
+# branch with an open pull request does not run the whole matrix twice and queue for runners.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
 permissions:
   contents: read
 jobs:
