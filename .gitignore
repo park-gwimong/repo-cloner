@@ -19,3 +19,6 @@ dist/
 /.idea/
 /reports/
 /research_notes/
+
+# Local planning notes written by coding assistants
+/docs/superpowers/
