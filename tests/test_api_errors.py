@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 from urllib.error import HTTPError, URLError
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 class ApiErrorTests(unittest.TestCase):

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 PROJECT_NAMES = {"A": "관제 시스템", "B": "Beta", "C": "beta", "BAD": "a/b"}

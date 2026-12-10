@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 ROOT = Path(__file__).resolve().parent.parent

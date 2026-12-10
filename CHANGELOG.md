@@ -1,6 +1,6 @@
 # 변경 기록
 
-사용자에게 영향을 주는 변경을 기록합니다. 버전은 `repo_cloner.py`의 `__version__`이며 `repo-cloner --version`으로 확인합니다.
+사용자에게 영향을 주는 변경을 기록합니다. 버전은 `repo_cloner/_version.py`의 `__version__`이며 `repo-cloner --version`으로 확인합니다.
 버전별 항목은 같은 이름의 Git 태그(`v0.1.0` 등)에 해당합니다.
 
 ## Unreleased
@@ -12,6 +12,7 @@
 
 ### 변경
 
+- 실행 코드를 최상위 모듈 3개(`repo_cloner`, `repo_cloner_tui`, `repo_cloner_progress`)에서 `repo_cloner` 패키지 하나로 옮김. 설치하면 site-packages에 패키지 하나만 생깁니다. `repo-cloner` 명령, `python -m repo_cloner`, 저장소에서 실행하는 `python repo_cloner.py`는 그대로 동작합니다. CLI가 아니라 Python에서 내부 모듈을 직접 import하던 경우에는 `repo_cloner_tui`·`repo_cloner_progress`가 `repo_cloner.tui`·`repo_cloner.progress`로, `repo_cloner`의 함수가 `repo_cloner.core`로 옮겨졌습니다.
 - `--status --dry-run`은 이제 사용법 오류(종료 코드 2)입니다. 이전에는 `--dry-run`을 조용히 무시했고, `--fetch`와 함께 주면 fetch가 그대로 실행되어 "아무것도 하지 않는다"는 뜻으로 오해할 수 있었습니다.
 - 태그를 push하면 CHANGELOG의 해당 버전 절을 본문으로 GitHub Release를 만드는 `release` workflow 추가.
 - CI에 린트(ruff)와 브랜치 보호용 `passed` 검사 추가. 이슈 양식을 입력 폼으로 바꿈.

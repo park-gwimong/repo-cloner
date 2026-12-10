@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import repo_cloner as app
-from repo_cloner_tui import TerminalUI
+from repo_cloner import core as app
+from repo_cloner.tui import TerminalUI
 
 
 SECRET = "test-secret"

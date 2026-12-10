@@ -2,15 +2,24 @@
 
 ## 런타임 모듈
 
+실행 코드는 `repo_cloner/` 패키지 하나에 있습니다.
+
 | 파일 | 책임 |
 | --- | --- |
-| `repo_cloner.py` | CLI 인자, JSON 검사, API 인증·재시도·페이지 순회, 실행 계획, 안전한 Git 작업, 집계 |
-| `repo_cloner_tui.py` | 터미널 모드 복구, 키 입력, 경로 편집, 단일·복수 선택, 최종 확인, 메모리상의 실행 설정 |
-| `repo_cloner_progress.py` | 실행 대시보드, stdout/stderr 수집, 비대화형 Git 인증, 취소 시 프로세스 트리 정리 |
+| `repo_cloner/core.py` | CLI 인자, JSON 읽기, provider별 목록 조회와 페이지 순회, 실행 계획, 안전한 Git 작업, 상태 점검, 집계 |
+| `repo_cloner/api.py` | provider API용 HTTPS 클라이언트: 인증 헤더, 재시도, 설정한 호스트 밖 요청과 리다이렉트 거부 |
+| `repo_cloner/logins.py` | `tokenFrom`: GitHub CLI·Git credential helper에서 토큰을 읽는 조회와 호스트 규칙 |
+| `repo_cloner/fields.py` | 설정에서 읽는 필드 목록, 알 수 없는 필드 거부 |
+| `repo_cloner/export.py` | TUI 선택을 비밀 값 없는 batch 파일로 저장 |
+| `repo_cloner/base.py` | 모듈이 함께 쓰는 오류 형식, 저장소 레코드, 입력 검사 |
+| `repo_cloner/tui.py` | 터미널 모드 복구, 키 입력, 경로 편집, 단일·복수 선택, 최종 확인, 메모리상의 실행 설정 |
+| `repo_cloner/progress.py` | 실행 대시보드, stdout/stderr 수집, 비대화형 Git 인증, 취소 시 프로세스 트리 정리 |
+| `repo_cloner/_version.py` | 버전(`__version__`) |
+| `repo_cloner.py` | 설치하지 않고 실행하기 위한 실행 파일. 패키지의 main만 호출 |
 
 설치 명령 `repo-cloner`는 pyproject.toml의 `repo_cloner:main`을 호출합니다.
-`python repo_cloner.py`도 같은 main을 호출합니다. TUI는 기본 모드이며 batch/-i는 TUI 모듈을 불러오지 않습니다.
-터미널 없이 실행한 batch만 비대화형 Git 환경을 만들기 위해 `repo_cloner_progress.py`의 `noninteractive_environment`를 불러옵니다.
+`python -m repo_cloner`와 `python repo_cloner.py`도 같은 main(`repo_cloner.core.main`)을 호출합니다. TUI는 기본 모드이며 batch/-i는 TUI 모듈을 불러오지 않습니다.
+터미널 없이 실행한 batch만 비대화형 Git 환경을 만들기 위해 `repo_cloner/progress.py`의 `noninteractive_environment`를 불러옵니다.
 
 ```mermaid
 flowchart TD
@@ -50,10 +59,18 @@ Git 명령의 안전 조건과 원격 식별 정책은 [SAFETY.md](SAFETY.md)를
 
 ```text
 repo-cloner/
-├── repo_cloner.py               # 진입점, API, 계획, clone/update
-├── repo_cloner_tui.py           # 키보드 입력, 설정 화면, 선택·확인
-├── repo_cloner_progress.py      # 실행 대시보드, Git 출력 수집·프로세스 취소
-├── pyproject.toml               # 패키징, repo-cloner 명령, 린트 설정 (버전은 repo_cloner.__version__)
+├── repo_cloner/                 # 실행 코드 패키지
+│   ├── core.py                  # CLI, 목록 조회, 계획, clone/update, 상태 점검
+│   ├── api.py                   # provider API HTTPS 클라이언트
+│   ├── logins.py                # tokenFrom 조회
+│   ├── fields.py                # 설정 필드 검사
+│   ├── export.py                # batch 파일 저장
+│   ├── base.py                  # 공용 오류 형식·저장소 레코드
+│   ├── tui.py                   # 키보드 입력, 설정 화면, 선택·확인
+│   ├── progress.py              # 실행 대시보드, Git 출력 수집·프로세스 취소
+│   └── _version.py              # 버전
+├── repo_cloner.py               # 설치 없이 실행하는 실행 파일 (python repo_cloner.py)
+├── pyproject.toml               # 패키징, repo-cloner 명령, 린트 설정 (버전은 repo_cloner/_version.py)
 ├── examples/                    # 인증 및 provider별 batch 예제
 ├── docs/                        # 사용·설정·안전·구조 문서 (한국어), assets/demo.gif
 ├── tests/                       # 표준 unittest 테스트
@@ -73,7 +90,7 @@ repo-cloner/
 ```
 
 핵심 파일 중심의 구조이며 로컬 자격 증명·도구 파일은 생략했습니다.
-`repo_cloner.py`가 TUI 모듈을 필요할 때 불러오므로 TUI 파일을 따로 실행할 필요가 없습니다.
+`repo_cloner/core.py`가 TUI 모듈을 필요할 때 불러오므로 TUI 파일을 따로 실행할 필요가 없습니다.
 
 ## 지원 파일
 
@@ -83,9 +100,9 @@ repo-cloner/
 - `.github/`: CI와 릴리스 workflow, 이슈 양식, PR 템플릿입니다.
 - `CONTRIBUTING.md`: 개발·검증 절차입니다. `CHANGELOG.md`는 동작·호환성 변경을 기록합니다.
 
-현재는 설치 없이 Python 파일을 실행하는 사용법을 지원하기 위해 런타임 모듈을 루트에 유지합니다.
-src/ 패키지로 전환하면 import·console entry point·직접 실행·테스트를 함께 변경해야 하므로
-단순 문서 정리를 위한 이동은 하지 않습니다.
+실행 코드는 `repo_cloner/` 패키지에 두고, 설치 없이 쓰던 `python repo_cloner.py`는 루트의 실행 파일로 유지합니다.
+`core.py`에는 목록 조회·Git 작업·상태 점검이 함께 남아 있습니다. 테스트가 이 모듈의 `_git`, `clone`, `repositories` 등을 바꿔 끼워 동작을 검증하므로,
+이 부분을 더 나누려면 그 테스트가 가리키는 대상도 함께 옮겨야 합니다. 그래서 다른 부분에 의존하지 않는 코드(API 클라이언트, 토큰 조회, 필드 검사, batch 저장)만 먼저 분리했습니다.
 
 
 문서·폴더 구성은 [Ruff](https://github.com/astral-sh/ruff)의 문서/기여 분리,

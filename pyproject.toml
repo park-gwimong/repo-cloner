@@ -37,10 +37,10 @@ Issues = "https://github.com/park-gwimong/repo-cloner/issues"
 repo-cloner = "repo_cloner:main"
 
 [tool.setuptools]
-py-modules = ["repo_cloner", "repo_cloner_tui", "repo_cloner_progress"]
+packages = ["repo_cloner"]
 
 [tool.setuptools.dynamic]
-version = {attr = "repo_cloner.__version__"}
+version = {attr = "repo_cloner._version.__version__"}
 
 [tool.ruff]
 target-version = "py310"

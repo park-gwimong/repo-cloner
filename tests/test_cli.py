@@ -4,14 +4,14 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 class CliTests(unittest.TestCase):
     def test_version_prints_package_version_and_exits(self):
         output = io.StringIO()
         with patch("sys.argv", ["repo-cloner", "--version"]), redirect_stdout(output), \
-                patch("repo_cloner_tui.TerminalUI") as ui:
+                patch("repo_cloner.tui.TerminalUI") as ui:
             with self.assertRaises(SystemExit) as caught:
                 app.main()
         self.assertEqual(caught.exception.code, 0)

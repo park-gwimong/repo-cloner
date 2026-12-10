@@ -8,8 +8,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-import repo_cloner as app
-from repo_cloner_progress import Progress, execute
+from repo_cloner import core as app
+from repo_cloner.progress import Progress, execute
 
 
 class ExecutionProgressTests(unittest.TestCase):
@@ -50,7 +50,7 @@ class ExecutionProgressTests(unittest.TestCase):
         self.assertIn('-i "C:/keys/my key"', env["GIT_SSH_COMMAND"])
 
     def test_configured_ssh_command_is_preserved(self):
-        with patch.dict(os.environ, {}, clear=True), patch("repo_cloner_progress.subprocess.run",
+        with patch.dict(os.environ, {}, clear=True), patch("repo_cloner.progress.subprocess.run",
                 return_value=subprocess.CompletedProcess([], 0, 'ssh -F "C:/ssh config"\n', '')) as config:
             env = self.progress.environment(str(Path.cwd()))
         self.assertIn('-F "C:/ssh config"', env["GIT_SSH_COMMAND"])
@@ -71,7 +71,7 @@ class ExecutionProgressTests(unittest.TestCase):
             return process
         with patch.object(self.progress, "poll_cancel", side_effect=KeyboardInterrupt), \
                 patch.object(self.progress, "environment", return_value=os.environ.copy()), \
-                patch("repo_cloner_progress.subprocess.Popen", side_effect=spawn):
+                patch("repo_cloner.progress.subprocess.Popen", side_effect=spawn):
             with self.assertRaises(KeyboardInterrupt):
                 self.progress.run([sys.executable, "-c", "import time; time.sleep(30)"], check=True)
         self.assertIsNotNone(created[0].poll())
@@ -108,7 +108,7 @@ class ExecutionProgressTests(unittest.TestCase):
         config = {"sources": [{"name": "test", "provider": "git", "repositories": [
             {"name": "repo", "url": "https://example.com/repo.git"}]}]}
         self.ui.select.return_value = [0]
-        with redirect_stdout(self.output), patch("repo_cloner_progress.execute") as execute_mock:
+        with redirect_stdout(self.output), patch("repo_cloner.progress.execute") as execute_mock:
             self.assertEqual(app.run(Path("unused.json"), True, ui=self.ui, config=config, progress_ui=self.ui), 0)
         execute_mock.assert_not_called()
 

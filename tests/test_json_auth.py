@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import repo_cloner as app
+from repo_cloner import core as app
 
 
 class JsonAuthTests(unittest.TestCase):

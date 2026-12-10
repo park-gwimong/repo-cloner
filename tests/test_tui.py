@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import repo_cloner as app
-from repo_cloner_tui import TerminalUI, clipped
+from repo_cloner import core as app
+from repo_cloner.tui import TerminalUI, clipped
 
 
 class MenuTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class MenuTests(unittest.TestCase):
 
     def test_render_uses_real_escape_codes_and_sanitizes_labels(self):
         output = io.StringIO()
-        with redirect_stdout(output), patch("repo_cloner_tui.shutil.get_terminal_size", return_value=(80, 24)):
+        with redirect_stdout(output), patch("repo_cloner.tui.shutil.get_terminal_size", return_value=(80, 24)):
             self.ui.draw("Test", ["abc\x1b[2J"], 0, set(), "Enter: next")
         self.assertTrue(output.getvalue().startswith("\x1b[H\x1b[2J"))
         self.assertIn("abc?[2J", output.getvalue())
@@ -70,7 +70,7 @@ class MenuTests(unittest.TestCase):
         kernel.GetConsoleMode.side_effect = get_mode
         kernel.SetConsoleMode.return_value = True
         output = io.StringIO()
-        with patch("repo_cloner_tui.os.name", "nt"), \
+        with patch("repo_cloner.tui.os.name", "nt"), \
                 patch.object(ctypes, "WinDLL", return_value=kernel, create=True), \
                 redirect_stdout(output):
             with self.assertRaises(KeyboardInterrupt):
@@ -82,7 +82,7 @@ class MenuTests(unittest.TestCase):
     def test_horizontal_scroll(self):
         output = io.StringIO()
         self.ui.offset = 10
-        with redirect_stdout(output), patch("repo_cloner_tui.shutil.get_terminal_size", return_value=(80, 24)):
+        with redirect_stdout(output), patch("repo_cloner.tui.shutil.get_terminal_size", return_value=(80, 24)):
             self.ui.draw("Test", ["0123456789visible"], 0, set(), "Enter")
         self.assertIn("visible", output.getvalue())
         self.assertNotIn("0123456789", output.getvalue())
@@ -90,11 +90,11 @@ class MenuTests(unittest.TestCase):
     def test_windows_keys(self):
         import types
         fake = types.SimpleNamespace(getwch=Mock(side_effect=["\xe0", "H", "\r", " ", "\x03"]))
-        with patch("repo_cloner_tui.os.name", "nt"), patch.dict("sys.modules", {"msvcrt": fake}):
+        with patch("repo_cloner.tui.os.name", "nt"), patch.dict("sys.modules", {"msvcrt": fake}):
             self.assertEqual([self.ui.key() for _ in range(4)], ["up", "enter", " ", "cancel"])
 
     def test_rejects_redirected_terminal(self):
-        with patch("repo_cloner_tui.sys.stdin.isatty", return_value=False):
+        with patch("repo_cloner.tui.sys.stdin.isatty", return_value=False):
             with self.assertRaisesRegex(ValueError, "interactive terminal"):
                 TerminalUI()
 

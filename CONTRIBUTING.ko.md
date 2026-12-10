@@ -52,7 +52,7 @@ CI는 린트(ruff)와, Python 3.10/3.13/3.14 및 Windows/Linux/macOS 조합의 �
 
 ## 릴리스
 
-버전은 `repo_cloner.py`의 `__version__` 한 곳에서 관리합니다. pyproject.toml은 이 값을 읽습니다.
+버전은 `repo_cloner/_version.py`의 `__version__` 한 곳에서 관리합니다. pyproject.toml은 이 값을 읽습니다.
 
 1. `__version__`을 올리고 CHANGELOG.md의 Unreleased 내용을 `## [x.y.z] - YYYY-MM-DD` 아래로 옮깁니다.
 2. main에 병합한 뒤 그 커밋에 태그를 만들고 push합니다.

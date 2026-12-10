@@ -21,8 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-import repo_cloner_progress  # noqa: E402
-import repo_cloner_tui  # noqa: E402
+from repo_cloner import progress as repo_cloner_progress  # noqa: E402
+from repo_cloner import tui as repo_cloner_tui  # noqa: E402
 
 COLUMNS, ROWS = 84, 20
 BACKGROUND, TEXT, DIM = (13, 17, 23), (201, 209, 217), (125, 133, 144)

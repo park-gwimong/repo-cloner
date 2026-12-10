@@ -12,8 +12,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-import repo_cloner as app
-from repo_cloner_tui import TerminalUI
+from repo_cloner import core as app
+from repo_cloner.tui import TerminalUI
 
 SECRET = "stored-secret-token"
 BITBUCKET = {"name": "bb", "provider": "bitbucket-cloud", "workspace": "w", "project": "P"}
@@ -219,7 +219,7 @@ class TokenSourceTests(unittest.TestCase):
 
     def test_a_helper_that_never_answers_is_stopped_with_what_it_started(self):
         helper = Helper(HANG)
-        with patch("repo_cloner_progress.Progress.stop") as stop, \
+        with patch("repo_cloner.progress.Progress.stop") as stop, \
                 self.assertRaisesRegex(app.ClonerError, "Git did not answer within 60 seconds"):
             self.resolve({**BITBUCKET, "tokenFrom": "git-credential"}, helper)
         # The whole process tree: the helper Git started is what holds the answer back.
@@ -413,14 +413,14 @@ class TokenSourceFileTests(unittest.TestCase):
         ui = Mock()
         ui.configure.return_value = {"sources": []}
         with patch("sys.argv", ["repo-cloner", "--config", str(self.credentials)]), \
-                patch("repo_cloner_tui.TerminalUI", return_value=ui), \
+                patch("repo_cloner.tui.TerminalUI", return_value=ui), \
                 patch.object(app, "run", return_value=0):
             self.assertEqual(app.main(), 0)
         ui.configure.assert_called_once_with({"tokenFrom": "gh"}, self.credentials, None)
         self.credentials.write_text(json.dumps({"tokenFrom": "keychain"}), encoding="utf-8")
         errors = io.StringIO()
         with patch("sys.argv", ["repo-cloner", "--config", str(self.credentials)]), \
-                patch("repo_cloner_tui.TerminalUI", return_value=ui), patch("sys.stderr", errors):
+                patch("repo_cloner.tui.TerminalUI", return_value=ui), patch("sys.stderr", errors):
             self.assertEqual(app.main(), 1)
         self.assertIn('tokenFrom must be "gh" or "git-credential"', errors.getvalue())
 
