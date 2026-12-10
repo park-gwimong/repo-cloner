@@ -10,6 +10,7 @@ batch 파일을 복사한 폴더에 인증 파일도 만드세요. 인증 파일
 | 파일 | 실행 모드 | 용도 |
 | --- | --- | --- |
 | [credentials.json](credentials.json) | TUI | username·token만 포함. repositories.json으로 복사 |
+| [credentials.token-from.json](credentials.token-from.json) | TUI / batch | 토큰 대신 토큰을 읽을 곳만 적은 인증 파일. `"gh"`(GitHub CLI) 또는 `"git-credential"`(Git credential helper). 비밀 값이 없어 공유 가능. 0.8.0 다음 버전부터 ([설명](../docs/CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom)) |
 | [batch.git.json](batch.git.json) | batch / -i | API 없이 직접 Git URL 목록 사용 |
 | [batch.github.json](batch.github.json) | batch / -i | GitHub 조직. archived·fork 제외와 이름 필터. 인증: repositories.json |
 | [batch.github-user.json](batch.github-user.json) | batch / -i | 토큰 소유자의 개인 저장소. name을 원하는 계정 폴더명으로 수정. 인증: repositories.json |

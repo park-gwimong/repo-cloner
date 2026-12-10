@@ -43,6 +43,7 @@ The command-line interface and its messages are in English. The detailed guides 
 - **Batch mode for scheduled runs**: no prompts, a stalled SSH or HTTPS connection is ended instead of hanging, only one run per destination at a time, and configuration fields the tool does not know are rejected with a suggestion.
 - **Filters**: include and exclude name patterns, skip archived repositories and forks (GitHub, GitLab), and widen a GitHub personal account to collaborator and organization repositories (`affiliation`).
 - **Optional behavior**: parallel jobs (`jobs`), all remote branches and new tags (`fetchAll`), submodules, a separate destination per source, and updating clones that only contain untracked files (`allowUntracked`).
+- **Tokens stay where they already are**: a token can be read from the GitHub CLI or from Git's credential helpers instead of a JSON file (`tokenFrom`).
 - **`--status`**: compares the configuration with the local folders. `--fetch` also compares against the latest remote commits, and `--json` writes the report for other tools.
 - **`--dry-run`**: shows the targets and paths, and for existing clones the reason each one would be skipped, without changing anything.
 
@@ -96,7 +97,7 @@ python repo_cloner.py --dry-run                  # set up, list and preview with
 python repo_cloner.py                            # choose repositories, then clone or update them
 ```
 
-`repositories.json` holds **only `username` and `token`**. The destination, provider, workspace, projects and repositories are chosen in the TUI each time and are not written to this file. To repeat a selection, [save it as a batch file](#the-same-repositories-on-another-pc). The file is ignored by Git, and its values are never shown on screen. If you only use plain Git URLs, `{}` is enough.
+`repositories.json` holds **only `username` and `token`** (or [`tokenFrom`](#keeping-the-token-out-of-files) in place of the token). The destination, provider, workspace, projects and repositories are chosen in the TUI each time and are not written to this file. To repeat a selection, [save it as a batch file](#the-same-repositories-on-another-pc). The file is ignored by Git, and its values are never shown on screen. If you only use plain Git URLs, `{}` is enough.
 
 ## Modes
 
@@ -207,6 +208,21 @@ Listing repositories through a provider API and cloning with Git are **authentic
 - **Git**: your own SSH keys or Git Credential Manager. The tool never puts a password or token into a Git URL.
 
 A batch file can point at a credentials file with `"credentials": "./repositories.json"`, so the batch file itself contains no token, or read the credentials from standard input with `"credentials": "-"`. Environment variables and `.env` files are not used for API authentication. API requests use HTTPS only and do not follow redirects.
+
+### Keeping the token out of files
+
+Instead of `token`, a credentials file or a source can say where the token is already kept (after 0.8.0):
+
+```json
+{"tokenFrom": "gh"}
+```
+
+| `tokenFrom` | The token is read from | Use it for |
+| --- | --- | --- |
+| `"gh"` | the GitHub CLI, as `gh auth token` | GitHub sources, after `gh auth login` |
+| `"git-credential"` | Git's credential helpers (Windows Credential Manager, macOS Keychain, libsecret and others), as `git credential fill` | any provider whose login Git already stores, or one you store yourself |
+
+The login is looked up only for the service being listed: `github.com`, the host of your GitLab or Bitbucket Server, or `api.bitbucket.org` for Bitbucket Cloud. A configuration cannot name another host, so a batch file you were given cannot send a stored login somewhere else. The lookup never prompts; when nothing is stored the run stops and says for which host. Such a file holds no secret and can be committed, for example to dotfiles. [Details and storing a Bitbucket Cloud token](docs/CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom).
 
 ## Options
 
