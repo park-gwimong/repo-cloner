@@ -948,10 +948,10 @@ class ExistingUpdateTests(unittest.TestCase):
                 commands = []
 
                 def corrupt(target, args, hooks_path=None, **kwargs):
-                    commands.append(args[0])
+                    commands.append(args[0])  # noqa: B023 - used inside this subTest only
                     result = real_git(target, args, hooks_path, **kwargs)
                     if args[0] == "fetch":
-                        (self.fixture.target / ".git" / "FETCH_HEAD").write_text(invalid, encoding="utf-8")
+                        (self.fixture.target / ".git" / "FETCH_HEAD").write_text(invalid, encoding="utf-8")  # noqa: B023
                     return result
 
                 with patch.object(app, "_git", side_effect=corrupt):

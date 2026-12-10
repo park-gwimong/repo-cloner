@@ -3,6 +3,16 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      # Pinned so a new linter release cannot fail an unrelated change.
+      - run: python -m pip install ruff==0.17.6
+      - run: ruff check .
   test:
     strategy:
       # Report every OS/Python result instead of cancelling the rest on the first failure.
@@ -34,3 +44,15 @@ jobs:
         run: |
           version="$(python -c 'import repo_cloner; print(repo_cloner.__version__)')"
           test "v${version}" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} does not match version ${version}"; exit 1; }
+
+  passed:
+    # One check name for branch protection that stays the same when the matrix changes.
+    if: always()
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require lint and every test job to succeed
+        env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+        run: test "$LINT" = "success" && test "$TEST" = "success"
