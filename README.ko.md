@@ -43,6 +43,7 @@ Python 3.10 이상과 Git만 있으면 됩니다. 런타임 외부 라이브러�
 - **예약 실행에 맞춘 batch**: 입력 대기 없음, 응답이 끊긴 SSH·HTTPS 연결 종료, 저장 경로별 실행 잠금, 문서에 없는 설정 필드 거절(비슷한 이름 제안)
 - **필터**: include/exclude 이름 패턴, archived·fork 제외(GitHub·GitLab), GitHub 개인 계정의 협업·조직 저장소 포함(`affiliation`)
 - **선택 기능**: 동시 처리(`jobs`), 모든 원격 브랜치·새 태그 정보 받기(`fetchAll`), 서브모듈, source별 저장 경로, untracked 파일만 있는 clone 갱신(`allowUntracked`)
+- **토큰은 이미 있는 곳에서**: JSON 파일 대신 GitHub CLI나 Git credential helper에서 토큰을 읽을 수 있습니다(`tokenFrom`).
 - **`--status`**: 설정과 로컬 폴더 비교. `--fetch`로 원격의 최신 커밋까지 비교하고 `--json`으로 다른 도구에 전달
 - **`--dry-run`**: 대상과 경로, 기존 clone을 건너뛸 사유를 아무것도 바꾸지 않고 표시
 
@@ -100,7 +101,7 @@ python repo_cloner.py --dry-run                  # Git 실행 없이 설정·조
 python repo_cloner.py                            # 저장소를 고른 뒤 clone 또는 갱신
 ```
 
-`repositories.json`에는 **username과 token만** 저장합니다. 저장 경로, provider, workspace, 프로젝트, 저장소 목록은 실행할 때마다 TUI에서 정하며 이 파일에 기록하지 않습니다.
+`repositories.json`에는 **username과 token만**(또는 token 대신 [`tokenFrom`](#토큰을-파일에-두지-않기)) 저장합니다. 저장 경로, provider, workspace, 프로젝트, 저장소 목록은 실행할 때마다 TUI에서 정하며 이 파일에 기록하지 않습니다.
 같은 선택을 반복하려면 [batch 파일로 저장](#다른-pc에서-같은-구성-만들기)합니다. 이 파일은 Git 제외 대상이고 인증 값은 화면에 표시하지 않습니다.
 직접 Git URL만 사용하면 `{}`로 작성해도 됩니다. 예제 원본에는 실제 인증 값을 넣지 마세요.
 
@@ -217,6 +218,23 @@ provider별 예제, 필터, `jobs`, 로그, 예약 실행은 [Batch 가이드](d
 
 batch 파일은 `"credentials": "./repositories.json"`으로 인증 파일을 참조할 수 있어 batch 파일 자체에는 토큰을 넣지 않아도 됩니다. `"credentials": "-"`는 인증 JSON을 표준 입력에서 읽습니다.
 `.env`·환경변수는 API 인증에 사용하지 않습니다. API 요청은 HTTPS만 쓰고 리다이렉트를 따르지 않습니다.
+
+### 토큰을 파일에 두지 않기
+
+인증 파일이나 source에 `token` 대신, 토큰이 이미 보관된 곳을 적을 수 있습니다(0.8.0 다음 버전부터).
+
+```json
+{"tokenFrom": "gh"}
+```
+
+| `tokenFrom` | 토큰을 읽는 곳 | 쓰임 |
+| --- | --- | --- |
+| `"gh"` | GitHub CLI (`gh auth token`) | GitHub source. `gh auth login`을 한 PC |
+| `"git-credential"` | Git credential helper(Windows 자격 증명 관리자, macOS 키체인, libsecret 등, `git credential fill`) | Git이 이미 로그인 정보를 보관하고 있거나 직접 저장해 둔 모든 provider |
+
+로그인 정보는 목록을 조회하는 서비스의 호스트로만 찾습니다. `github.com`, GitLab·Bitbucket Server의 호스트, Bitbucket Cloud는 `api.bitbucket.org`입니다.
+설정에서 다른 호스트를 지정할 수 없으므로, 받은 batch 파일이 저장된 로그인 정보를 다른 곳으로 보내게 할 수 없습니다. 조회는 입력을 묻지 않으며, 저장된 값이 없으면 어느 호스트인지 알리고 멈춥니다.
+이런 파일에는 비밀 값이 없으므로 dotfiles 등에 커밋해도 됩니다. [자세한 규칙과 Bitbucket Cloud 토큰 저장 방법](docs/CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom)
 
 ## 실행 옵션
 

@@ -7,7 +7,7 @@
 | 구분 | TUI (기본) | batch / 번호 입력 모드 |
 | --- | --- | --- |
 | 권장 파일 | repositories.json | batch.json |
-| 최상위 필드 | username, token만 허용 | credentials, destination, protocol, layout, submodules, allowUntracked, fetchAll, jobs, sources |
+| 최상위 필드 | username, token(또는 token 대신 tokenFrom)만 허용 | credentials, destination, protocol, layout, submodules, allowUntracked, fetchAll, jobs, sources |
 | 인증 위치 | 최상위 | 참조한 인증 파일 또는 sources의 각 항목 |
 | 작업 대상·경로 | TUI에서 입력·선택 | 파일에서 읽음 |
 | 저장·파일 병합 | 선택하면 batch 파일로 저장 | `credentials`로 지정한 인증 파일만 읽음 |
@@ -56,6 +56,7 @@ token만 있으면 Bearer 인증, `{}`는 익명 조회·직접 URL 용도입니
 | `skipForks` | 선택 `true`/`false` / `false` | GitHub·GitLab 전용. fork한 저장소 제외 |
 | `token` | 선택 문자열 | 실제 API 토큰. 환경변수 이름이 아님 |
 | `username` | 선택 문자열 | token과 함께 있으면 Basic 인증. token 없이 단독 사용 불가 |
+| `tokenFrom` | 선택 `"gh"` / `"git-credential"` | token 대신, 토큰을 읽어 올 곳. token과 함께 쓸 수 없음([아래](#토큰을-파일에-두지-않기-tokenfrom)) |
 
 batch의 기존 API provider는 두 인증 필드가 있으면 Basic, token만 있으면 Bearer 인증입니다.
 `github-user`는 token이 필수이며 username 유무와 관계없이 Bearer 인증을 사용합니다.
@@ -80,7 +81,7 @@ batch 파일에 토큰을 넣지 않으려면 TUI와 같은 형식(username·tok
 - 참조한 파일의 값은 TUI와 같은 규칙으로 적용합니다. token은 모든 API provider에, username은 Bitbucket Cloud에만 사용합니다.
 - 우선순위: source의 `token`/`username` 직접 지정 또는 source `credentials` → 최상위 `credentials`.
 - 한 source에 `credentials`와 `token`/`username`을 함께 쓰면 오류입니다. `git` provider는 인증 파일을 읽지 않습니다.
-- 파일이 없거나 username·token 외의 필드가 있으면 시작 단계에서 중단합니다. 오류 메시지에 인증 값은 표시하지 않습니다.
+- 파일이 없거나 username·token·tokenFrom 외의 필드가 있으면 시작 단계에서 중단합니다. 오류 메시지에 인증 값은 표시하지 않습니다.
 
 ### 표준 입력으로 인증 값 전달
 
@@ -93,7 +94,7 @@ printf '{"token": "%s"}' "$(gh auth token)" | python repo_cloner.py --batch --co
 
 - 표준 입력이 터미널이면 오류로 끝납니다. `-i`와 TUI는 표준 입력으로 답을 받으므로 함께 쓸 수 없습니다.
 - 표준 입력을 쓰는 실행은 터미널 없이 실행한 batch로 취급되어 Git·SSH가 입력을 묻지 않습니다([batch 가이드](BATCH.md#자동화와-로그)).
-- 환경변수와 명령 실행으로 토큰을 읽는 방식은 지원하지 않습니다.
+- 환경변수나 설정에 적은 임의의 명령으로 토큰을 읽는 방식은 지원하지 않습니다. GitHub CLI와 Git credential helper는 [`tokenFrom`](#토큰을-파일에-두지-않기-tokenfrom)으로 읽습니다.
 
 TUI 확인 화면 다음에 `Save batch file`을 선택하면 이 형식의 batch 파일을 자동으로 만듭니다.
 저장 범위는 둘 중 하나를 고릅니다.
@@ -104,6 +105,54 @@ TUI 확인 화면 다음에 `Save batch file`을 선택하면 이 형식의 batc
 | 프로젝트·계정 전체 | `include` 없음. 나중에 생긴 저장소도 포함 | TUI에서 입력한 URL 전체 기록 |
 
 include 이름의 `*`, `?`, `[`는 glob이 아닌 문자로 처리되도록 `[*]`처럼 기록합니다.
+
+### 토큰을 파일에 두지 않기 (`tokenFrom`)
+
+0.8.0 다음 버전부터, `token`을 적는 자리(인증 파일, 표준 입력 JSON, source)에 `token` 대신 `tokenFrom`을 적으면 실행할 때 그곳에서 토큰을 읽습니다.
+파일에 비밀 값이 남지 않으므로 batch 파일과 인증 파일을 그대로 dotfiles에 둘 수 있습니다.
+
+```json
+{
+  "destination": "~/Documents/Git",
+  "sources": [
+    {"name": "my-account", "provider": "github-user", "tokenFrom": "gh"},
+    {"name": "관제 시스템", "provider": "bitbucket-cloud", "workspace": "YOUR_WORKSPACE", "project": "CONTROL",
+     "tokenFrom": "git-credential"}
+  ]
+}
+```
+
+| 값 | 읽는 방법 | 조건 |
+| --- | --- | --- |
+| `"gh"` | `gh auth token --hostname <호스트>` | `github`, `github-user` 전용. GitHub CLI로 로그인(`gh auth login`)되어 있어야 함 |
+| `"git-credential"` | `git credential fill` (Git에 설정된 credential helper) | 모든 API provider. 해당 호스트의 로그인 정보가 저장되어 있어야 함 |
+
+- **조회하는 호스트는 provider가 정합니다.** `github`·`github-user`는 `github.com`(`apiUrl`을 바꾸면 그 호스트), `gitlab`·`bitbucket-server`는 `baseUrl`의 호스트, `bitbucket-cloud`는 `api.bitbucket.org`입니다.
+  설정에서 다른 호스트를 지정하는 방법은 없습니다. 그래서 공유받은 설정 파일이 이 PC에 저장된 로그인 정보를 다른 서버로 보내게 할 수 없습니다.
+- 읽은 값은 직접 적은 `token`과 똑같이 쓰입니다. `git-credential`이 돌려준 사용자 이름은 Bitbucket Cloud에서만 `username`으로 쓰고(Basic 인증), 사용자 이름이 Bitbucket의 Access Token용 Git 사용자 이름인 `x-token-auth`이면 토큰만 Bearer로 보냅니다.
+  `username`을 함께 적으면 그 이름으로 저장된 로그인 정보를 고릅니다.
+- 조회는 입력을 묻지 않습니다(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`). 저장된 값이 없으면 호스트 이름과 함께 오류로 끝나고, gh와 Git이 낸 출력은 표시하지 않습니다.
+  Git Credential Manager는 저장된 값을 그대로 읽기만 하도록 `GCM_PROVIDER=generic`으로 호출합니다. 환경변수로 직접 지정한 값이 있으면 그 값을 따릅니다.
+- 실행한 폴더가 어떤 저장소 안이어도 그 저장소의 Git 설정(`credential.helper` 등)은 읽지 않습니다. 사용자·시스템 설정의 helper만 씁니다.
+- 같은 호스트는 한 번의 실행에서 한 번만 조회합니다. `git` provider는 조회하지 않습니다.
+- TUI의 인증 파일에도 쓸 수 있습니다(`{"tokenFrom": "gh"}`). provider를 고른 뒤 그 호스트로 조회합니다.
+
+**어떤 로그인 정보가 맞는가**
+
+- GitHub: `gh`가 가장 간단합니다. `git-credential`은 HTTPS로 Git을 쓰면서 Git Credential Manager나 `gh auth setup-git`으로 `github.com` 로그인 정보가 저장된 경우에 맞습니다. SSH만 쓰는 PC에는 저장된 값이 없습니다.
+- GitLab: 저장된 값이 `read_api` scope를 가진 토큰이어야 목록을 조회할 수 있습니다.
+- Bitbucket Cloud: Git용 로그인 정보(`bitbucket.org`)는 API에 맞지 않으므로 API 토큰을 `api.bitbucket.org`로 한 번 저장합니다. 아래 명령을 실행하고 네 줄과 빈 줄을 입력합니다(입력한 값은 화면에 보이지만 명령 기록에는 남지 않습니다).
+
+  ```text
+  $ git credential approve
+  protocol=https
+  host=api.bitbucket.org
+  username=you@example.com
+  password=YOUR_API_TOKEN
+
+  ```
+
+  workspace·프로젝트·저장소 Access Token은 `username=x-token-auth`로 저장합니다. 지울 때는 같은 내용을 `git credential reject`에 입력합니다.
 
 ## Provider별 필드
 

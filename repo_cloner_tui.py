@@ -218,8 +218,15 @@ class TerminalUI:
 
     def configure(self, credentials, config_path, destination=None):
         """Build an in-memory job. Only authentication is read from JSON."""
-        from repo_cloner import ClonerError, folder_name, _remote_identity, available_workspaces, github_account
+        from repo_cloner import (ClonerError, folder_name, _credentials_for, _remote_identity, available_workspaces,
+                                 github_account)
         from urllib.parse import urlsplit
+
+        looked_up = {}
+
+        def login(source):
+            # The file may hold the token or only say where it is kept; then it is read for this source's host.
+            return _credentials_for(credentials, source, looked_up)
 
         def folder(value):
             try:
@@ -256,7 +263,7 @@ class TerminalUI:
                                         "Bitbucket Server / Data Center", "Direct Git URLs"])]
             source = {"provider": provider}
             if provider == "bitbucket-cloud":
-                workspaces = available_workspaces(credentials)
+                workspaces = available_workspaces(login(source))
                 if not workspaces:
                     raise ClonerError("No accessible Bitbucket workspaces found. Check the token account's workspace membership.")
                 selected = self.choose("Bitbucket workspace", [
@@ -269,9 +276,9 @@ class TerminalUI:
                 source["apiUrl"] = self.edit("GitHub API URL", "https://api.github.com", https_url)
                 if account_type == 0:
                     provider = source["provider"] = "github-user"
-                    if "token" not in credentials:
+                    if "token" not in login(source):
                         raise ClonerError("GitHub personal account requires token in the credentials JSON")
-                    source["token"] = credentials["token"]
+                    source["token"] = login(source)["token"]
                     print("Discovering authenticated GitHub account...", flush=True)
                     source["name"] = github_account(source)
             elif provider == "bitbucket-server":
@@ -300,10 +307,11 @@ class TerminalUI:
                         break
                 source["repositories"] = entries
             else:
-                if "token" in credentials:
-                    source["token"] = credentials["token"]
-                if provider == "bitbucket-cloud" and "username" in credentials:
-                    source["username"] = credentials["username"]
+                found = login(source)
+                if "token" in found:
+                    source["token"] = found["token"]
+                if provider == "bitbucket-cloud" and "username" in found:
+                    source["username"] = found["username"]
             sources.append(source)
             if self.choose("Sources configured", ["Discover projects and repositories", "Add another source"]) == 0:
                 break

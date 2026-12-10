@@ -1107,6 +1107,129 @@ def clone(repo: Repository, parent: Path, dry_run: bool) -> str:
 
 _CREDENTIAL_KEYS = frozenset({"username", "token"})
 _STDIN_CREDENTIALS = "-"
+# Instead of a token, credentials may name where the token is kept.
+_TOKEN_FROM = "tokenFrom"
+_TOKEN_SOURCES = ("gh", "git-credential")
+_LOGIN_KEYS = _CREDENTIAL_KEYS | {_TOKEN_FROM}
+# Bitbucket's Git username for workspace, project and repository access tokens: the token stands alone.
+_TOKEN_ONLY_USERNAMES = frozenset({"x-token-auth"})
+
+
+def _check_token_source(values: dict) -> None:
+    if _TOKEN_FROM not in values:
+        return
+    if "token" in values:
+        raise ClonerError("Use either token or tokenFrom, not both")
+    if values[_TOKEN_FROM] not in _TOKEN_SOURCES:
+        raise ClonerError('tokenFrom must be "gh" or "git-credential"')
+
+
+def _credential_host(source: dict) -> str:
+    """The host whose stored login this source may use: the service it lists repositories from.
+
+    It is derived from the provider, never written next to the login, so a configuration
+    cannot ask for the login of one service and send it to another.
+    """
+    provider = source.get("provider")
+    if provider in ("github", "github-user"):
+        base = source.get("apiUrl", "https://api.github.com")
+    elif provider == "gitlab":
+        base = source.get("baseUrl", "https://gitlab.com")
+    elif provider == "bitbucket-cloud":
+        base = "https://api.bitbucket.org"
+    elif provider == "bitbucket-server":
+        base = required(source, "baseUrl")
+    else:
+        raise ClonerError(f"Unsupported provider: {provider}")
+    parsed = urlsplit(base) if isinstance(base, str) else None
+    if (parsed is None or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or any(ord(char) <= 32 or ord(char) == 127 for char in parsed.netloc)):
+        raise ClonerError("tokenFrom needs an HTTPS API URL without credentials")
+    # GitHub's logins are stored for github.com; api.github.com is the same service.
+    return "github.com" if parsed.netloc.lower() == "api.github.com" else parsed.netloc
+
+
+def _ask_helper(command: list[str], program: str, *, input: str | None = None) -> subprocess.CompletedProcess:
+    """Run gh or git to read a stored login. It can fail but never prompt, and its output is never shown."""
+    env = os.environ.copy()
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS="")
+    # Git Credential Manager: hand back what is stored as it is, without a service-specific
+    # check, refresh or sign-in. A provider the user chose stays.
+    env.setdefault("GCM_PROVIDER", "generic")
+    try:
+        # An empty folder, so the configuration of a repository the command happens to run in is not read.
+        with tempfile.TemporaryDirectory() as neutral:
+            env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(neutral))
+            stdin = {"stdin": subprocess.DEVNULL} if input is None else {"input": input}
+            return subprocess.run(command, cwd=neutral, env=env, shell=False, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=60, **stdin)
+    except FileNotFoundError:
+        raise ClonerError(f"{program} was not found in PATH") from None
+    except subprocess.TimeoutExpired:
+        raise ClonerError(f"{program} did not answer within 60 seconds") from None
+    except OSError as exc:
+        raise ClonerError(f"{program} could not be started ({type(exc).__name__})") from None
+
+
+def _gh_login(host: str) -> dict:
+    result = _ask_helper(["gh", "auth", "token", "--hostname", host], "GitHub CLI (gh)")
+    token = result.stdout.strip() if result.returncode == 0 else ""
+    if not token or len(token.split()) != 1:
+        raise ClonerError(f"GitHub CLI has no login for {host}; run: gh auth login --hostname {host}")
+    return {"token": token}
+
+
+def _git_credential_login(host: str, username: str | None) -> dict:
+    request = f"protocol=https\nhost={host}\n" + (f"username={username}\n" if username else "") + "\n"
+    result = _ask_helper(["git", "-c", "core.askPass=", "credential", "fill"], "Git", input=request)
+    fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line) \
+        if result.returncode == 0 else {}
+    if not fields.get("password"):
+        raise ClonerError(
+            f"No login for {host} in Git's credential helpers. Store one first: run \"git credential approve\", "
+            f"enter protocol=https, host={host}, username=<name> and password=<token> on separate lines, "
+            "then an empty line")
+    login = {"token": fields["password"]}
+    if fields.get("username"):
+        login["username"] = fields["username"]
+    return login
+
+
+def _token_from_store(source: dict, cache: dict) -> dict:
+    """Replace tokenFrom in a source with the token it names, read for that source's own host."""
+    if _TOKEN_FROM not in source:
+        return source
+    _check_token_source(source)
+    resolved = {key: value for key, value in source.items() if key != _TOKEN_FROM}
+    provider = source.get("provider")
+    if provider == "git":
+        return resolved
+    kind = source[_TOKEN_FROM]
+    if kind == "gh" and provider not in ("github", "github-user"):
+        raise ClonerError('tokenFrom "gh" works only with GitHub sources; use "git-credential" for other providers')
+    username = source.get("username")
+    if username is not None and (not isinstance(username, str) or not username
+                                 or any(ord(char) < 32 or ord(char) == 127 for char in username)):
+        raise ClonerError("Invalid control character in setting: username")
+    host = _credential_host(source)
+    key = (_TOKEN_FROM, kind, host.lower(), username)
+    if key not in cache:
+        cache[key] = _gh_login(host) if kind == "gh" else _git_credential_login(host, username)
+    login = cache[key]
+    resolved["token"] = login["token"]
+    if (provider == "bitbucket-cloud" and "username" not in resolved and "username" in login
+            and login["username"] not in _TOKEN_ONLY_USERNAMES):
+        resolved["username"] = login["username"]
+    return resolved
+
+
+def _credentials_for(credentials: dict, source: dict, cache: dict) -> dict:
+    """TUI: the username and token for source, looked up now when the file only says where the token is."""
+    if _TOKEN_FROM not in credentials:
+        return credentials
+    described = {key: value for key, value in source.items() if key not in _LOGIN_KEYS}
+    resolved = _token_from_store({**described, **credentials}, cache)
+    return {key: resolved[key] for key in ("username", "token") if key in resolved}
 
 
 def _load_credentials(reference: str, base_dir: Path, cache: dict) -> dict:
@@ -1125,8 +1248,9 @@ def _load_credentials(reference: str, base_dir: Path, cache: dict) -> dict:
                 raise ClonerError(f"Cannot read credentials from standard input ({type(exc).__name__})") from None
             except ValueError:
                 raise ClonerError("Credentials on standard input are not valid JSON") from None
-            if not isinstance(data, dict) or set(data) - _CREDENTIAL_KEYS:
-                raise ClonerError("Credentials on standard input must contain only username and token")
+            if not isinstance(data, dict) or set(data) - _LOGIN_KEYS:
+                raise ClonerError("Credentials on standard input must contain only username and token, or tokenFrom")
+            _check_token_source(data)
             cache[reference] = data
         return cache[reference]
     path = Path(reference).expanduser()
@@ -1141,8 +1265,9 @@ def _load_credentials(reference: str, base_dir: Path, cache: dict) -> dict:
             raise ClonerError(f"Cannot read credentials file {path} ({type(exc).__name__})") from None
         except ValueError:
             raise ClonerError(f"Credentials file is not valid JSON: {path}") from None
-        if not isinstance(data, dict) or set(data) - _CREDENTIAL_KEYS:
-            raise ClonerError(f"Credentials file must contain only username and token: {path}")
+        if not isinstance(data, dict) or set(data) - _LOGIN_KEYS:
+            raise ClonerError(f"Credentials file must contain only username and token, or tokenFrom: {path}")
+        _check_token_source(data)
         cache[key] = data
     return cache[key]
 
@@ -1152,14 +1277,15 @@ def _with_credentials(source: dict, default: str | None, base_dir: Path, cache: 
 
     The token is used by every API provider; username only by Bitbucket Cloud.
     A source's own credentials or inline token/username replace the default.
+    tokenFrom, inline or in the file, is replaced by the token it names.
     """
     reference = source.get("credentials")
-    inline = any(key in source for key in _CREDENTIAL_KEYS)
+    inline = any(key in source for key in _LOGIN_KEYS)
     if reference is not None and inline:
         raise ClonerError("Use either credentials or inline token/username in a source, not both")
     if reference is None:
         if inline or default is None:
-            return source
+            return _token_from_store(source, cache)
         reference = default
     if not isinstance(reference, str) or not reference.strip():
         raise ClonerError("credentials must be a nonempty path string")
@@ -1168,11 +1294,12 @@ def _with_credentials(source: dict, default: str | None, base_dir: Path, cache: 
     if provider == "git":
         return resolved
     values = _load_credentials(reference, base_dir, cache)
-    if "token" in values:
-        resolved["token"] = values["token"]
+    for key in ("token", _TOKEN_FROM):
+        if key in values:
+            resolved[key] = values[key]
     if provider == "bitbucket-cloud" and "username" in values:
         resolved["username"] = values["username"]
-    return resolved
+    return _token_from_store(resolved, cache)
 
 
 def _portable_path(path: Path, base: Path) -> str:
@@ -1217,7 +1344,7 @@ class BatchExport:
 
 _EXPORT_OMIT = frozenset({
     "name", "provider", "credentials", "projects", "include", "exclude", "repositories",
-}) | _CREDENTIAL_KEYS
+}) | _LOGIN_KEYS
 
 
 def batch_export(root: Path, protocol: str, credentials: Path | None,
@@ -2114,7 +2241,7 @@ _TOP_LEVEL_FIELDS = frozenset({
 _SOURCE_FIELDS = frozenset({
     "name", "provider", "destination", "include", "exclude", "credentials", "submodules", "allowUntracked",
     "fetchAll",
-}) | _CREDENTIAL_KEYS
+}) | _LOGIN_KEYS
 _PROVIDER_FIELDS = {
     "github": frozenset({"organization", "apiUrl", "skipArchived", "skipForks"}),
     # organization stays known so the dedicated github-user message explains the mistake.
@@ -2503,10 +2630,13 @@ def main() -> int:
 
             ui = TerminalUI()
             credentials = json.loads(args.config.read_text(encoding="utf-8-sig"))
-            if not isinstance(credentials, dict) or set(credentials) - {"username", "token"}:
-                raise ClonerError("TUI config must contain only username and token; use --batch or -i for a legacy sources file")
+            if not isinstance(credentials, dict) or set(credentials) - _LOGIN_KEYS:
+                raise ClonerError("TUI config must contain only username and token, or tokenFrom; "
+                                  "use --batch or -i for a legacy sources file")
+            _check_token_source(credentials)
             # Validate before opening setup; never display authentication values.
-            Api("https://example.com", credentials)
+            Api("https://example.com", {"token": "read during setup", **credentials}
+                if _TOKEN_FROM in credentials else credentials)
             config = ui.configure(credentials, args.config, args.destination)
             return run(args.config, args.dry_run, ui=ui, config=config, progress_ui=ui)
         return run(args.config, args.dry_run, args.destination, interactive=args.interactive)

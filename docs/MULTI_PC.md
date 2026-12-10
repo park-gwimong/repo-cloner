@@ -37,7 +37,12 @@ batch 파일 기본 이름은 Git 제외 대상입니다. 공유용 저장소에
 ## dotfiles와 함께 쓰기
 
 새 PC의 개발 환경을 dotfiles 저장소(chezmoi 등)로 맞추고 있다면, repo-cloner를 그 마지막 단계로 쓸 수 있습니다.
-dotfiles에는 **토큰 없는** batch 설정만 두고, 실행할 때만 토큰을 넣은 임시 파일을 만들어 넘기는 방식입니다.
+dotfiles에는 **토큰 없는** batch 설정만 둡니다.
+
+0.8.0 다음 버전부터는 source에 `"tokenFrom": "gh"`(GitHub CLI) 또는 `"tokenFrom": "git-credential"`(Git credential helper)을 적어 두면 실행할 때 그곳에서 토큰을 읽습니다([설정](CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom)).
+이 경우 실행 스크립트가 토큰을 다룰 필요가 없어 아래 3번은 `python -m repo_cloner --batch --config <파일>` 한 줄이면 됩니다.
+
+그 전 버전이거나 토큰을 다른 방법으로 구해야 하면, 실행할 때만 토큰을 넣은 임시 파일을 만들어 넘깁니다.
 임시 파일 없이 넘기려면 batch 설정에 `"credentials": "-"`를 쓰고 `{"token": "..."}` JSON을 표준 입력으로 보냅니다([설정](CONFIGURATION.md#표준-입력으로-인증-값-전달)).
 
 1. dotfiles의 설치 단계에서 repo-cloner를 설치합니다.
@@ -52,7 +57,7 @@ dotfiles에는 **토큰 없는** batch 설정만 두고, 실행할 때만 토큰
    `projects`·`include`·`exclude`를 옮기면 됩니다. 기존 폴더 구조를 유지하려면 `layout`을 맞춥니다.
    - Bitbucket 프로젝트를 TUI와 같은 `<저장 경로>/<프로젝트 표시 이름>/<저장소>`로 받으려면 `"layout": "project"`
    - GitHub 개인 계정을 계정명이 아닌 원하는 폴더 이름 아래에 받으려면 기본 layout에 source `name`을 그 폴더 이름으로
-3. 실행 스크립트가 토큰을 구해 임시 batch 파일을 만들고, repo-cloner를 실행한 뒤 **성공·실패와 관계없이** 그 파일을 지웁니다.
+3. (`tokenFrom`을 쓰지 않을 때) 실행 스크립트가 토큰을 구해 임시 batch 파일을 만들고, repo-cloner를 실행한 뒤 **성공·실패와 관계없이** 그 파일을 지웁니다.
    GitHub는 `gh auth token`의 값을 쓰면 토큰을 따로 보관하지 않아도 됩니다.
    토큰을 내주는 CLI가 없는 서비스(Bitbucket 등)는 스크립트가 처음 한 번만 묻고 `git credential approve`로 Git에 설정된 credential helper(Windows 자격 증명 관리자, macOS 키체인 등)에 보관한 뒤 다음부터 `git credential fill`로 꺼내 쓰면,
    토큰을 dotfiles나 평문 파일에 두지 않고도 매번 입력하지 않아도 됩니다. 저장된 값이 없을 때 Git이 직접 묻지 않도록 조회할 때는 `GIT_TERMINAL_PROMPT=0`과 `GCM_INTERACTIVE=never`를 지정하세요.
