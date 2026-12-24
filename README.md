@@ -44,7 +44,7 @@ The command-line interface and its messages are in English. The detailed guides 
 - **Filters**: include and exclude name patterns, skip archived repositories and forks (GitHub, GitLab), and widen a GitHub personal account to collaborator and organization repositories (`affiliation`).
 - **Optional behavior**: parallel jobs (`jobs`), all remote branches and new tags (`fetchAll`), submodules, a separate destination per source, and updating clones that only contain untracked files (`allowUntracked`).
 - **Tokens stay where they already are**: a token can be read from the GitHub CLI or from Git's credential helpers instead of a JSON file (`tokenFrom`).
-- **`--status`**: compares the configuration with the local folders. `--fetch` also compares against the latest remote commits, and `--json` writes the report for other tools.
+- **`--status`** compares the configuration with local folders. Use `--offline` to check local work without network access or credentials, `--fetch` to compare against the latest remote commits, and `--json` to write a report for other tools.
 - **`--dry-run`**: shows the targets and paths, and for existing clones the reason each one would be skipped, without changing anything.
 
 It works on ordinary working trees. It is not a mirror or backup tool: it does not keep every ref, and it does not back up uncommitted changes.
@@ -153,6 +153,8 @@ Needs attention: see entries other than OK.
 
 `--status` does not fetch, so it compares against what the last fetch saw. Add `--fetch` to fetch each clone's upstream first (working trees and local branches stay as they are), and `--json` to write the report as a single JSON document on standard output. The exit code is 0 when everything is `OK` and every listing succeeded, otherwise 1.
 
+`--status --offline` scans the source folders without listing remote repositories or reading credentials. It reports local work and compares against the last fetch. It skips `MISSING`, `EXTRA` and remote URL checks.
+
 Details: [reproducing a setup and using it from dotfiles](docs/MULTI_PC.md), [status guide](docs/STATUS.md).
 
 ## Batch mode
@@ -235,12 +237,13 @@ The login is looked up only for the service being listed: `github.com`, the host
 | `--batch` | run a full configuration without menus or confirmation |
 | `--interactive`, `-i` | run a full configuration with numbered menus |
 | `--status` | compare a full configuration with the local folders. Read-only, no fetch |
+| `--offline` | scan local repositories without network access or credentials. Requires `--status` and conflicts with `--fetch` |
 | `--fetch` | with `--status`: fetch each clone's upstream first. Working trees are not changed |
 | `--json` | with `--status`: write the report as JSON on standard output |
 | `--version` | print the installed version |
 | `--help` | help |
 
-`--tui`, `--batch`, `-i` and `--status` cannot be combined, and `--fetch` and `--json` need `--status`. `--status` cannot be combined with `--dry-run` either (exit code 2): it already changes no worktree, and `--fetch` would fetch regardless. The TUI accepts only a credentials file; a full configuration with `sources` ends with an error there, so run it with `--batch`, `-i` or `--status`.
+Choose one of `--tui`, `--batch`, `-i` and `--status`. The options `--offline`, `--fetch` and `--json` require `--status`. Combining `--status` with `--dry-run` is a usage error (exit code 2). Status checks already leave working trees alone, and `--dry-run` would not prevent a requested fetch. The TUI accepts only a credentials file. Run a full configuration with `sources` using `--batch`, `-i` or `--status`.
 
 ## Safe updates and exit codes
 
@@ -271,7 +274,7 @@ The guides are in Korean.
 | --- | --- |
 | [TUI guide](docs/TUI.md) | screens, keys, GitHub personal accounts, Bitbucket workspaces |
 | [Reproducing a setup](docs/MULTI_PC.md) | saving a batch file, using it on other PCs and from dotfiles |
-| [Status guide](docs/STATUS.md) | every `--status` state, `--fetch`, `--json`, `EXTRA` details |
+| [Status guide](docs/STATUS.md) | every `--status` state, `--offline`, `--fetch`, `--json`, `EXTRA` details |
 | [Batch guide](docs/BATCH.md) | full configuration runs, paths, filters, logs, scheduling, exit codes |
 | [Configuration reference](docs/CONFIGURATION.md) | every field, per provider |
 | [Safety policy](docs/SAFETY.md) | what is checked before a clone is updated |

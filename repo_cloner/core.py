@@ -11,6 +11,7 @@ from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, replace as _replace
 import errno
 from fnmatch import fnmatchcase
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -329,11 +330,18 @@ def _present(path: Path) -> bool:
 
 
 def _git_path(target: Path, marker: str, hooks_path: Path) -> Path:
-    raw = _single_line(_git_required(target, ["rev-parse", "--git-path", marker], hooks_path))
-    if raw is None:
+    return _git_paths(target, (marker,), hooks_path)[0]
+
+
+def _git_paths(target: Path, markers: tuple[str, ...], hooks_path: Path) -> tuple[Path, ...]:
+    args = ["rev-parse"]
+    for marker in markers:
+        args.extend(["--git-path", marker])
+    lines = _git_required(target, args, hooks_path).splitlines()
+    if len(lines) != len(markers) or not all(lines):
         raise ClonerError("Git returned an invalid internal path")
-    path = Path(raw)
-    return path if path.is_absolute() else Path(os.path.abspath(target / path))
+    return tuple(path if path.is_absolute() else Path(os.path.abspath(target / path))
+                 for path in map(Path, lines))
 
 
 def _oid(target: Path, ref: str, hooks_path: Path, *, optional: bool = False) -> str | None:
@@ -426,9 +434,8 @@ def _progress_marker_paths(target: Path, hooks_path: Path) -> tuple[Path, ...]:
         "packed-refs.lock",
         "shallow.lock",
     )
-    paths = tuple(_git_path(target, marker, hooks_path) for marker in markers)
-    present = tuple(path for path in paths if _present(path))
-    if present:
+    paths = _git_paths(target, markers, hooks_path)
+    if any(_present(path) for path in paths):
         raise _SkipUpdate("Git operation or lock is in progress")
     return paths
 
@@ -1159,6 +1166,29 @@ def _is_worktree_root(target: Path) -> bool:
     )
 
 
+def _branch_status(target: Path, head: str, tracking: str | None, missing: str) -> tuple[str, str, list[str]]:
+    """Compare with the last fetch and include work on branches outside that comparison."""
+    if tracking is None:
+        state, detail = "ok", missing
+    else:
+        ahead, behind = _ref_counts(target, head, tracking, None)
+        if ahead and behind:
+            state, detail = "diverged", f"{ahead} local and {behind} remote commits differ; batch will skip it"
+        elif ahead:
+            state, detail = "ahead", f"{ahead} local commit(s) not pushed"
+        elif behind:
+            state, detail = "behind", f"{behind} commit(s) behind; batch will fast-forward"
+        else:
+            state, detail = "ok", "up to date"
+    # Without a tracking ref nothing compares HEAD, so its commits count here too.
+    notes, unpushed = _local_only_work(target, exclude_head=tracking is not None)
+    if unpushed and state in ("ok", "behind"):
+        if state == "ok" and tracking is not None:
+            detail = "current branch up to date"
+        state = "ahead"
+    return state, detail, notes
+
+
 def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] | None]:
     """Read-only local state of one target; uses the same checks as update."""
     if not (target.exists() or target.is_symlink() or _is_reparse_point(target)):
@@ -1187,25 +1217,8 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
         return "error", str(exc), None
     try:
         tracking = _oid(target, snapshot.upstream.tracking_ref, None, optional=True)
-        if tracking is None:
-            state, detail = "ok", "no remote-tracking ref yet"
-        else:
-            ahead, behind = _ref_counts(target, snapshot.head_oid, tracking, None)
-            if ahead and behind:
-                state, detail = "diverged", f"{ahead} local and {behind} remote commits differ; batch will skip it"
-            elif ahead:
-                state, detail = "ahead", f"{ahead} local commit(s) not pushed"
-            elif behind:
-                state, detail = "behind", f"{behind} commit(s) behind; batch will fast-forward"
-            else:
-                state, detail = "ok", "up to date"
-        # Without a tracking ref nothing compares HEAD, so its commits count here too.
-        notes, unpushed = _local_only_work(target, exclude_head=tracking is not None)
+        state, detail, notes = _branch_status(target, snapshot.head_oid, tracking, "no remote-tracking ref yet")
         counts = _local_work_counts(target, snapshot.upstream.tracking_ref if tracking is not None else None)
-        if unpushed and state in ("ok", "behind"):
-            if state == "ok":
-                detail = "current branch up to date" if tracking is not None else detail
-            state = "ahead"
         if repo.untracked and _git_required(
                 target, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"],
                 None):
@@ -1222,6 +1235,37 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
     if notes:
         state = "warn" if state == "ok" else state
         detail = "; ".join([detail, *notes])
+    return state, detail, counts
+
+
+def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
+    """Inspect the worktree and its own upstream without consulting configured remotes."""
+    tracking = None
+    try:
+        try:
+            _current_branch(target, None)
+            # An unborn branch has a symbolic HEAD but no commit to compare.
+            head = _git(target, ["rev-parse", "-q", "--verify", "HEAD"], read_only=True, check=False)
+            if head.returncode:
+                raise _SkipUpdate("HEAD is detached or unborn")
+            _progress_marker_paths(target, None)
+            if _git_required(target, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None):
+                raise _SkipUpdate("local changes; batch will skip it")
+        except _SkipUpdate as exc:
+            state, detail = "skip", str(exc)
+            notes, _ = _local_only_work(target, exclude_head=False)
+        else:
+            upstream = _git(target, ["rev-parse", "-q", "--verify", "@{upstream}"], read_only=True, check=False)
+            if upstream.returncode == 0:
+                tracking = _git_stdout(upstream).strip()
+            state, detail, notes = _branch_status(target, _git_stdout(head).strip(), tracking, "no upstream")
+        counts = _local_work_counts(target, tracking)
+        linked, counts["dirtyWorktrees"] = _worktree_notes(target, set())
+    except ClonerError as exc:
+        return "error", str(exc), None
+    if notes or linked:
+        state = "warn" if state == "ok" else state
+        detail = "; ".join([detail, *notes, *linked])
     return state, detail, counts
 
 
@@ -1482,6 +1526,78 @@ def _report_top_level(root: Path, top_folders: set[str], counts: dict, emit, mat
         emit("extra", child.name, detail, child, inner, same)
 
 
+def _offline_folders(sources: list[dict], root: Path, base_dir: Path,
+                     project_layout: bool) -> list[tuple[Path, str]]:
+    """Scan each source's folder once, keeping the first label for a shared path."""
+    folders = {}
+    for source in sources:
+        label = source["name"]
+        folder = _source_destination(source, base_dir)
+        if folder is None:
+            if project_layout:
+                folder, label = root, ""
+            else:
+                folder = root / label
+        folders.setdefault(_real_key(folder), (folder, label))
+    return list(folders.values())
+
+
+def _status_entry(state: str, name: str, detail: str, path: Path, local_work: dict[str, int] | None,
+                  json_out) -> dict:
+    entry = {"state": state, "name": name, "detail": detail, "path": str(path)}
+    if local_work is not None:
+        entry["localWork"] = local_work
+    if json_out is None:
+        print(f"{state.upper():<8} {name} | {detail} | {path}", flush=True)
+    return entry
+
+
+def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs: int = 1) -> int:
+    """Report repositories found on disk without enumerating the remote sources."""
+    print("Status: offline local check (no network); MISSING and EXTRA are not reported", flush=True)
+    counts = dict.fromkeys(_STATUS_STATES, 0)
+    entries = []
+
+    def targets() -> Iterator[tuple[str, Path]]:
+        seen = set()
+        for folder, label in folders:
+            for target in _find_repositories(folder, 2):
+                key = _real_key(target)
+                if key in seen:
+                    continue
+                seen.add(key)
+                name = target.relative_to(folder).as_posix()
+                if label:
+                    name = f"{label}/{name}"
+                yield name, target
+
+    def emit(name, target, result):
+        state, detail, local_work = result
+        counts[state] += 1
+        entries.append(_status_entry(state, name, detail, target, local_work, json_out))
+
+    # Even read-only Git commands can fetch missing objects in a partial clone.
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
+    token = _git_process_runner.set(partial(subprocess.run, env=env, stdin=subprocess.DEVNULL))
+    try:
+        tasks = list(targets()) if jobs > 1 else targets()
+        if jobs > 1 and len(tasks) > 1:
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                futures = [pool.submit(copy_context().run, _inspect_offline, target) for _, target in tasks]
+                for (name, target), future in zip(tasks, futures, strict=True):
+                    try:
+                        result = future.result()
+                    except Exception as exc:
+                        result = "error", str(exc), None
+                    emit(name, target, result)
+        else:
+            for name, target in tasks:
+                emit(name, target, _inspect_offline(target))
+    finally:
+        _git_process_runner.reset(token)
+    return _finish_status(counts, entries, root, json_out, offline=True)
+
+
 def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
                    top_folders: set[str] | None = None, *, fetch: bool = False, json_out=None) -> int:
     """Compare the configuration with the disk; changes nothing unless fetch is requested.
@@ -1493,9 +1609,7 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
 
     def emit(state: str, name: str, detail: str, path: Path, inside=(), same: str | None = None,
              local_work: dict[str, int] | None = None) -> None:
-        entry = {"state": state, "name": name, "detail": detail, "path": str(path)}
-        if local_work is not None:
-            entry["localWork"] = local_work
+        entry = _status_entry(state, name, detail, path, local_work, json_out)
         if same:
             entry["sameHistoryAs"] = same
         if inside:
@@ -1504,7 +1618,6 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
                                for inner, notes, where, inner_same in inside]
         entries.append(entry)
         if json_out is None:
-            print(f"{state.upper():<8} {name} | {detail} | {path}", flush=True)
             for inner, notes, where, _inner_same in inside:
                 print(f"{'':<8} {inner} | {notes} | {where}", flush=True)
 
@@ -1574,13 +1687,21 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
         else:
             _report_top_level(root, top_folders, counts, emit, match, worktrees)
             top_level_checked = True
+    return _finish_status(counts, entries, root, json_out, listing_failed=listing_failed,
+                          top_level_checked=top_level_checked, fetch=fetch)
+
+
+def _finish_status(counts: dict, entries: list, root: Path | None, json_out, *, listing_failed: int = 0,
+                   top_level_checked: bool = False, fetch: bool = False, offline: bool = False) -> int:
     print("Summary: " + " ".join(f"{key}={value}" for key, value in counts.items())
           + f" listing_failed={listing_failed}", flush=True)
     in_sync = not listing_failed and all(value == 0 for key, value in counts.items() if key != "ok")
-    print("In sync with the configuration." if in_sync else "Needs attention: see entries other than OK.", flush=True)
+    success = "In sync locally." if offline else "In sync with the configuration."
+    print(success if in_sync else "Needs attention: see entries other than OK.", flush=True)
     if json_out is not None:
         document = {
             "version": 1,
+            "offline": offline,
             "destination": None if root is None else str(root),
             "fetched": fetch,
             "inSync": in_sync,
@@ -1930,7 +2051,7 @@ def _run_with_progress(repo: Repository, parent: Path, dry_run: bool,
 
 def run(config_path: Path, dry_run: bool = False, destination: Path | None = None,
         *, interactive: bool = False, ui=None, config: dict | None = None, progress_ui=None,
-        status: bool = False, fetch: bool = False, json_out=None) -> int:
+        status: bool = False, fetch: bool = False, offline: bool = False, json_out=None) -> int:
     interactive = interactive or ui is not None
     select = ui.select if ui is not None else _select_indices
     if config is None:
@@ -1966,7 +2087,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
     for source in sources:
         if not isinstance(source, dict):
             raise ClonerError("Each source must be an object")
-        source = _with_credentials(source, default_credentials, base_dir, credential_cache)
+        if not (status and offline):
+            source = _with_credentials(source, default_credentials, base_dir, credential_cache)
         _flag(source, "submodules", default_submodules)
         _flag(source, "allowUntracked", default_untracked)
         _flag(source, "fetchAll", default_fetch_all)
@@ -1994,6 +2116,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         if not root.is_absolute():
             root = Path(os.path.abspath(config_path)).parent / root
         root = Path(os.path.abspath(root))
+    if status and offline:
+        return _offline_report(_offline_folders(sources, root, base_dir, project_layout), root, json_out, jobs)
     if not dry_run and not shutil.which("git"):
         raise ClonerError("Git was not found in PATH. Install Git first.")
     counts = dict.fromkeys(("cloned", "updated", "unchanged", "skipped", "planned", "failed"), 0)
@@ -2241,6 +2365,10 @@ def main() -> int:
         help="Compare a full sources configuration with local folders; read-only unless --fetch is given",
     )
     parser.add_argument(
+        "--offline", action="store_true",
+        help="With --status, check local repositories without network access or credentials (incompatible with --fetch)",
+    )
+    parser.add_argument(
         "--fetch", action="store_true",
         help="With --status: fetch each repository's upstream branch first (worktrees are not changed)",
     )
@@ -2249,6 +2377,10 @@ def main() -> int:
         help="With --status: write the report to stdout as JSON; progress lines go to stderr",
     )
     args = parser.parse_args()
+    if args.offline and not args.status:
+        parser.error("--offline requires --status")
+    if args.offline and args.fetch:
+        parser.error("--offline cannot be combined with --fetch")
     if (args.fetch or args.json) and not args.status:
         parser.error("--fetch and --json require --status")
     if args.status and args.dry_run:
@@ -2258,12 +2390,13 @@ def main() -> int:
     try:
         if args.status:
             if not args.json:
-                return run(args.config, False, args.destination, status=True, fetch=args.fetch)
+                return run(args.config, False, args.destination, status=True, fetch=args.fetch,
+                           offline=args.offline)
             report = sys.stdout
             # Keep stdout a single JSON document; everything else is progress.
             with redirect_stdout(sys.stderr):
                 return run(args.config, False, args.destination, status=True, fetch=args.fetch,
-                           json_out=report)
+                           offline=args.offline, json_out=report)
         if not args.batch and not args.interactive:
             from .tui import TerminalUI
 

@@ -44,7 +44,7 @@ Python 3.10 이상과 Git만 있으면 됩니다. 런타임 외부 라이브러�
 - **필터**: include/exclude 이름 패턴, archived·fork 제외(GitHub·GitLab), GitHub 개인 계정의 협업·조직 저장소 포함(`affiliation`)
 - **선택 기능**: 동시 처리(`jobs`), 모든 원격 브랜치·새 태그 정보 받기(`fetchAll`), 서브모듈, source별 저장 경로, untracked 파일만 있는 clone 갱신(`allowUntracked`)
 - **토큰은 이미 있는 곳에서**: JSON 파일 대신 GitHub CLI나 Git credential helper에서 토큰을 읽을 수 있습니다(`tokenFrom`).
-- **`--status`**: 설정과 로컬 폴더 비교. `--fetch`로 원격의 최신 커밋까지 비교하고 `--json`으로 다른 도구에 전달
+- **`--status`**로 설정과 로컬 폴더를 비교합니다. `--offline`으로 네트워크와 인증 정보 없이 점검하고, `--fetch`로 원격의 최신 커밋까지 비교할 수 있습니다. `--json`으로 결과를 다른 도구에 전달합니다.
 - **`--dry-run`**: 대상과 경로, 기존 clone을 건너뛸 사유를 아무것도 바꾸지 않고 표시
 
 복제 단위는 일반 작업 트리입니다. 전체 refs를 보관하는 mirror·백업 도구가 아니며 커밋하지 않은 변경을 백업하지 않습니다.
@@ -160,6 +160,8 @@ Needs attention: see entries other than OK.
 `--status`는 fetch하지 않으므로 마지막 fetch 기준으로 비교합니다. `--fetch`를 더하면 각 clone의 upstream을 먼저 fetch하고(작업 트리와 로컬 브랜치는 그대로), `--json`은 결과를 JSON 문서 하나로 표준 출력에 씁니다.
 모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
 
+`--status --offline`은 원격 목록을 조회하거나 인증 정보를 읽지 않고 source 폴더의 저장소를 점검합니다. 로컬 작업과 마지막 fetch 기준의 차이를 표시하며 `MISSING`·`EXTRA`와 원격 URL 불일치는 확인하지 않습니다.
+
 자세한 내용: [여러 PC에서 같은 구성 만들기와 dotfiles 연동](docs/MULTI_PC.md), [상태 점검 가이드](docs/STATUS.md).
 
 ## Batch 모드
@@ -247,12 +249,13 @@ batch 파일은 `"credentials": "./repositories.json"`으로 인증 파일을 �
 | `--batch` | 전체 설정 파일로 확인 입력 없이 일괄 실행 |
 | `--interactive`, `-i` | 전체 설정 파일로 번호 입력 모드 실행 |
 | `--status` | 전체 설정과 로컬 폴더 비교. 읽기 전용, fetch 없음 |
+| `--offline` | `--status`와 함께 사용. 네트워크와 인증 정보 없이 로컬 저장소 점검. `--fetch`와 함께 사용할 수 없음 |
 | `--fetch` | `--status`와 함께 사용. 비교 전에 각 저장소의 upstream을 fetch (작업 트리는 그대로) |
 | `--json` | `--status`와 함께 사용. 결과를 JSON으로 표준 출력에 기록 |
 | `--version` | 설치된 버전 출력 |
 | `--help` | 도움말 |
 
-`--tui`, `--batch`, `-i`, `--status`는 함께 사용할 수 없고, `--fetch`와 `--json`은 `--status` 없이 쓸 수 없습니다.
+`--tui`, `--batch`, `-i`, `--status`는 함께 사용할 수 없고, `--offline`·`--fetch`·`--json`은 `--status` 없이 쓸 수 없습니다.
 `--status`는 `--dry-run`과도 함께 쓸 수 없습니다(종료 코드 2). 원래 worktree를 바꾸지 않고, `--fetch`는 `--dry-run`과 상관없이 fetch하기 때문입니다.
 TUI는 인증 전용 형식만 받습니다. `sources`가 있는 전체 설정 파일은 오류로 끝나므로 `--batch`, `-i`, `--status`로 실행하세요.
 
@@ -286,7 +289,7 @@ TUI는 인증 전용 형식만 받습니다. `sources`가 있는 전체 설정 �
 | --- | --- |
 | [TUI 가이드](docs/TUI.md) | 화면 흐름, 키, GitHub 개인 계정, Bitbucket 워크스페이스 |
 | [여러 PC에서 같은 구성 만들기](docs/MULTI_PC.md) | batch 파일 저장, 다른 PC와 dotfiles에서 사용 |
-| [상태 점검 가이드](docs/STATUS.md) | `--status`의 모든 상태, `--fetch`, `--json`, `EXTRA` 상세 |
+| [상태 점검 가이드](docs/STATUS.md) | `--status`의 모든 상태, `--offline`, `--fetch`, `--json`, `EXTRA` 상세 |
 | [Batch 가이드](docs/BATCH.md) | 전체 설정 실행, 경로, 필터, 로그·예약 실행, 종료 코드 |
 | [설정 레퍼런스](docs/CONFIGURATION.md) | provider별 필드, 인증·경로 규칙 |
 | [안전 정책](docs/SAFETY.md) | clone/update 보호 조건과 재실행의 한계 |
