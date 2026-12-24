@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -794,7 +795,228 @@ class StatusTests(GitTestCase):
                 patch.object(app, "run", return_value=0) as run:
             self.assertEqual(app.main(), 0)
         ui.assert_not_called()
-        run.assert_called_once_with(Path("batch.json"), False, None, status=True, fetch=False)
+        run.assert_called_once_with(Path("batch.json"), False, None, status=True, fetch=False, offline=False)
+
+
+class OfflineStatusTests(GitTestCase):
+    def setUp(self):
+        super().setUp()
+        self.dest = self.fixture.root / "dest"
+        self.team = self.dest / "team"
+        self.target = self.team / "target"
+        self.team.mkdir(parents=True)
+        self.fixture.git(self.team, "clone", "--branch", "main", str(self.fixture.remote), str(self.target))
+        for key, value in (("user.name", "Fixture User"), ("user.email", "fixture@example.com")):
+            self.fixture.git(self.target, "config", key, value)
+        self.config = self.fixture.root / "status.json"
+        self.source = {"name": "team", "provider": "git",
+                       "repositories": [{"name": "target", "url": str(self.fixture.remote)}]}
+
+    def write_config(self, **settings):
+        self.config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.source],
+                                           **settings}), encoding="utf-8")
+
+    def report(self, **settings):
+        self.write_config(**settings)
+        buf = io.StringIO()
+        code, _ = self.run_quiet(app.run, self.config, status=True, offline=True, json_out=buf)
+        return code, json.loads(buf.getvalue())
+
+    def test_offline_reports_local_work_without_listing(self):
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "local")
+        with patch.object(app, "repositories", side_effect=AssertionError("network")), \
+                patch.object(app, "_token_from_store", side_effect=AssertionError("credentials")), \
+                patch.object(app, "_remote_identity", side_effect=AssertionError("URL check")), \
+                patch.object(app.subprocess, "run", wraps=app.subprocess.run) as git:
+            code, doc = self.report()
+        self.assertEqual(code, 1)
+        self.assertTrue(doc["offline"])
+        self.assertFalse(doc["inSync"])
+        self.assertFalse(doc["fetched"])
+        self.assertFalse(doc["topLevelChecked"])
+        self.assertEqual(doc["listingFailed"], 0)
+        self.assertEqual(doc["version"], 1)
+        self.assertEqual(doc["destination"], str(self.dest))
+        self.assertEqual(doc["summary"]["ahead"], 1)
+        entry, = doc["entries"]
+        self.assertEqual(entry["name"], "team/target")
+        self.assertEqual(entry["path"], str(self.target))
+        self.assertEqual(entry["state"], "ahead")
+        self.assertEqual(entry["localWork"]["unpushedCommits"], 1)
+        for call in git.call_args_list:
+            command = call.args[0]
+            self.assertIn("--no-optional-locks", command)
+            self.assertFalse({"fetch", "ls-remote", "credential", "gh"}.intersection(command))
+            # A read in a partial clone must not fetch missing objects behind our back.
+            self.assertEqual(call.kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
+            self.assertEqual(call.kwargs["stdin"], app.subprocess.DEVNULL)
+
+    def test_offline_ignores_token_from_stdin_and_missing_credentials(self):
+        source = {"name": "team", "provider": "github-user"}
+        for extra, settings in (({"tokenFrom": "gh"}, {}), ({}, {"credentials": "-"}),
+                                ({}, {"credentials": "./nope.json"})):
+            with self.subTest(extra=extra, settings=settings), patch("sys.stdin") as stdin, \
+                    patch.object(app, "_with_credentials", side_effect=AssertionError("credentials")), \
+                    patch.object(app, "_token_from_store", side_effect=AssertionError("token")), \
+                    patch.object(app, "repositories", side_effect=AssertionError("network")):
+                stdin.read.side_effect = AssertionError("stdin")
+                code, doc = self.report(sources=[{**source, **extra}], **settings)
+                self.assertEqual(code, 0)
+                self.assertEqual(doc["summary"]["ok"], 1)
+
+    def test_offline_before_anything_is_cloned_is_empty_and_in_sync(self):
+        missing = self.fixture.root / "new"
+        code, doc = self.report(destination=str(missing))
+        self.assertEqual(code, 0)
+        self.assertTrue(doc["inSync"])
+        self.assertEqual(doc["entries"], [])
+        self.assertFalse(missing.exists())
+
+    def test_offline_parallel_inspections_keep_order_and_isolate_errors(self):
+        for name in ("zulu", "alpha"):
+            self.fixture.git(self.team, "clone", str(self.fixture.remote), name)
+        barrier = threading.Barrier(3, timeout=5)
+        inspect = app._inspect_offline
+
+        def inspect_together(target):
+            barrier.wait()
+            if target == self.target:
+                raise OSError("cannot inspect target")
+            return inspect(target)
+
+        with patch.object(app, "_inspect_offline", side_effect=inspect_together), \
+                patch.object(app.subprocess, "run", wraps=app.subprocess.run) as git:
+            code, doc = self.report(jobs=3)
+        self.assertEqual(code, 1)
+        self.assertEqual(doc["summary"]["ok"], 2)
+        self.assertEqual(doc["summary"]["error"], 1)
+        self.assertEqual([(entry["name"], entry["state"]) for entry in doc["entries"]],
+                         [("team/alpha", "ok"), ("team/target", "error"), ("team/zulu", "ok")])
+        self.assertEqual(doc["entries"][1]["detail"], "cannot inspect target")
+        self.assertNotIn("localWork", doc["entries"][1])
+        for call in git.call_args_list:
+            self.assertEqual(call.kwargs["env"]["GIT_ALLOW_PROTOCOL"], "")
+            self.assertEqual(call.kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
+            self.assertEqual(call.kwargs["stdin"], app.subprocess.DEVNULL)
+
+    def test_offline_detached_unborn_and_rebase_in_progress_are_skip(self):
+        self.fixture.git(self.target, "switch", "--detach")
+        self.fixture.git(self.team, "init", "unborn")
+        self.fixture.git(self.team, "clone", str(self.fixture.remote), "rebasing")
+        (self.team / "rebasing" / ".git" / "rebase-merge").mkdir()
+        code, doc = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(doc["summary"]["skip"], 3)
+        entries = {entry["name"]: entry for entry in doc["entries"]}
+        for name in ("team/target", "team/unborn", "team/rebasing"):
+            entry = entries[name]
+            self.assertEqual(entry["state"], "skip")
+            self.assertEqual(entry["detail"], "Git operation or lock is in progress" if name == "team/rebasing"
+                             else "HEAD is detached or unborn")
+            self.assertIn("localWork", entry)
+
+    def test_offline_never_rewrites_the_index(self):
+        tracked = self.target / "file.txt"
+        stat = tracked.stat()
+        os.utime(tracked, ns=(stat.st_atime_ns, stat.st_mtime_ns - 2_000_000_000))
+        index = self.target / ".git" / "index"
+        before = index.read_bytes(), index.stat().st_mtime_ns
+        self.assertEqual(self.report()[0], 0)
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+        self.assertFalse((index.parent / "index.lock").exists())
+
+    def test_offline_project_layout_scans_project_folders(self):
+        self.fixture.git(self.dest, "clone", str(self.fixture.remote), "Proj A/repo1")
+        code, doc = self.report(layout="project")
+        self.assertEqual(code, 0)
+        self.assertEqual([entry["name"] for entry in doc["entries"]], ["Proj A/repo1", "team/target"])
+
+    def test_offline_deduplicates_source_destinations_and_overlapping_scans(self):
+        sources = [{**self.source, "name": name, "destination": "./dest/team"} for name in ("a", "b")]
+        sources.append(self.source)
+        self.assertEqual(app._offline_folders(sources, self.dest, self.fixture.root, True),
+                         [(self.team, "a"), (self.dest, "")])
+        code, doc = self.report(sources=sources, layout="project")
+        self.assertEqual(code, 0)
+        self.assertEqual([entry["name"] for entry in doc["entries"]], ["a/target"])
+
+    def test_offline_json_counts_untracked_files_even_when_allowed(self):
+        (self.target / "draft.txt").write_text("draft", encoding="utf-8")
+        self.write_config(allowUntracked=True)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("sys.argv", ["repo-cloner", "--status", "--offline", "--json", "--config", str(self.config)]), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(app.main(), 1)
+        entry, = json.loads(stdout.getvalue())["entries"]
+        self.assertEqual(entry["state"], "skip")
+        self.assertEqual(entry["detail"], "local changes; batch will skip it")
+        self.assertEqual(entry["localWork"]["changedFiles"], 1)
+        self.assertIn("Summary:", stderr.getvalue())
+
+    def test_offline_text_without_upstream_and_broken_repository(self):
+        self.fixture.git(self.target, "branch", "--unset-upstream")
+        self.write_config()
+        with patch("sys.argv", ["repo-cloner", "--status", "--offline", "--config", str(self.config)]):
+            code, output = self.run_quiet(app.main)
+        self.assertEqual(code, 0)
+        self.assertIn("Status: offline local check (no network); MISSING and EXTRA are not reported", output)
+        self.assertIn(f"OK       team/target | no upstream | {self.target}", output)
+        self.assertIn("Summary: ok=1", output)
+        (self.team / "broken" / ".git").mkdir(parents=True)
+        code, doc = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(doc["entries"][0]["state"], "error")
+        self.assertNotIn("localWork", doc["entries"][0])
+        self.assertEqual(doc["entries"][1]["state"], "ok")
+
+    def test_offline_compares_last_fetch_and_includes_other_branches(self):
+        self.fixture.push_change("two\n")
+        self.fixture.git(self.target, "fetch")
+        self.assertEqual(self.report()[1]["entries"][0]["state"], "behind")
+        self.fixture.git(self.target, "switch", "-c", "feature")
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "feature")
+        self.fixture.git(self.target, "switch", "main")
+        entry, = self.report()[1]["entries"]
+        self.assertEqual(entry["state"], "ahead")
+        self.assertIn("behind", entry["detail"])
+        self.assertIn("other branches: feature", entry["detail"])
+        self.assertEqual(entry["localWork"]["otherBranchCommits"], 1)
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "main")
+        self.assertEqual(self.report()[1]["entries"][0]["state"], "diverged")
+
+    def test_offline_reports_stashes_and_dirty_linked_worktrees(self):
+        (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        self.fixture.git(self.target, "stash")
+        entry, = self.report()[1]["entries"]
+        self.assertEqual(entry["state"], "warn")
+        self.assertEqual(entry["localWork"]["stashes"], 1)
+        self.fixture.git(self.target, "stash", "drop")
+        linked = self.fixture.root / "linked"
+        self.fixture.git(self.target, "worktree", "add", str(linked))
+        (linked / "draft").touch()
+        entry, = self.report()[1]["entries"]
+        self.assertEqual(entry["state"], "warn")
+        self.assertEqual(entry["localWork"]["dirtyWorktrees"], 1)
+
+    def test_offline_still_validates_configuration(self):
+        for settings, message in (
+            ({"layout": "unknown"}, "layout"),
+            ({"jobs": 0}, "jobs"),
+            ({"sources": []}, "sources"),
+            ({"sources": [self.source, self.source]}, "Duplicate source name"),
+            ({"sources": [{**self.source, "destination": ""}]}, "source destination"),
+            ({"destination": ""}, "destination"),
+            ({"unknown": True}, "Unknown configuration field"),
+        ):
+            with self.subTest(settings=settings), self.assertRaisesRegex(app.ClonerError, message):
+                self.report(**settings)
+
+    def test_online_json_says_offline_false(self):
+        self.write_config()
+        buf = io.StringIO()
+        code, _ = self.run_quiet(app.run, self.config, status=True, json_out=buf)
+        self.assertEqual(code, 0)
+        self.assertFalse(json.loads(buf.getvalue())["offline"])
 
 
 class SubmoduleTests(GitTestCase):

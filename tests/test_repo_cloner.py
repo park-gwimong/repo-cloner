@@ -602,6 +602,17 @@ class ExistingUpdateTests(unittest.TestCase):
         self.fixture.git(self.fixture.target, "update-index", "--skip-worktree", "file.txt")
         self.assertEqual(self.update(), "skipped")
 
+    def test_progress_marker_paths_use_one_git_process(self):
+        markers = (
+            "MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+            "sequencer", "BISECT_START", "index.lock", "HEAD.lock", "config.lock",
+            "packed-refs.lock", "shallow.lock",
+        )
+        with patch.object(app, "_run_git_process", wraps=app._run_git_process) as git:
+            paths = app._progress_marker_paths(self.fixture.target, self.fixture.root / "hooks")
+        self.assertEqual(git.call_count, 1)
+        self.assertEqual(paths, tuple(self.fixture.target / ".git" / marker for marker in markers))
+
     def test_operation_marker_is_skipped(self):
         marker = Path(
             self.fixture.git(self.fixture.target, "rev-parse", "--git-path", "MERGE_HEAD").stdout.strip()

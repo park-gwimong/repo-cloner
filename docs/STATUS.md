@@ -26,6 +26,35 @@ python repo_cloner.py --status --config batch.json
 
 모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
 
+## 네트워크 없이 점검 (`--offline`)
+
+```bash
+python repo_cloner.py --status --offline --config batch.json
+python repo_cloner.py --status --offline --json --config batch.json
+```
+
+`--offline`은 전체 설정 파일에서 점검할 폴더를 정하고, 그 안의 Git 저장소를 두 단계 아래까지 찾습니다.
+원격 목록 조회, fetch, `git ls-remote`를 하지 않습니다. `tokenFrom`으로 토큰을 찾거나 인증 파일과 표준 입력을 읽지도 않습니다.
+`--status`가 필요하며 `--fetch`와 함께 쓸 수 없습니다.
+
+| 설정 | 탐색을 시작하는 폴더 | 표시 이름 예시 |
+| --- | --- | --- |
+| source에 별도 `destination`이 있음 | 해당 경로(상대 경로는 설정 파일 기준) | `team/repo1` |
+| 별도 경로 없이 `"layout": "project"` | 최상위 `destination` | `Proj A/repo1` |
+| 그 외 | 최상위 `destination` 아래의 source 이름 폴더 | `team/repo1` |
+
+같은 실제 경로는 한 번만 점검합니다. 없는 폴더는 건너뛰며, 저장소가 하나도 없으면 빈 결과와 종료 코드 0을 반환합니다.
+오프라인 점검에도 설정의 `jobs`(기본값 1, 범위 1~16)가 적용되며, 병렬로 점검해도 결과는 저장소를 찾은 순서대로 표시합니다.
+발견한 저장소는 설정의 이름 필터와 관계없이 점검합니다. 원격 목록과 비교해야 알 수 있는 `MISSING`·`EXTRA`와 원격 URL 불일치는 보고하지 않습니다.
+
+현재 브랜치는 마지막 fetch 때의 upstream과 비교합니다. upstream이 없으면 `no upstream`으로 표시합니다.
+다른 브랜치에만 있는 push하지 않은 커밋, stash, linked worktree의 변경도 확인합니다.
+`allowUntracked`를 켜도 추적하지 않는 파일은 로컬 변경으로 간주해 `SKIP`으로 표시합니다.
+detached HEAD, 첫 커밋이 없는 저장소, rebase 등 Git 작업이 진행 중인 저장소도 사유와 함께 `SKIP`으로 표시합니다.
+
+`--json`을 더하면 `"offline": true`가 들어갑니다. `ERROR`를 제외한 각 항목에 `localWork`가 표시되며,
+`inSync`는 발견한 저장소가 모두 `OK`인지 나타냅니다. 일반 `--status`와 `--status --fetch`에서는 `"offline": false`입니다.
+
 ## 원격의 최신 커밋까지 비교 (`--fetch`)
 
 `--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
@@ -44,7 +73,7 @@ python repo_cloner.py --status --json --config batch.json > status.json
 ```
 
 `--json`은 결과를 JSON 문서 하나로 표준 출력에 쓰고 진행 줄은 표준 오류로 보냅니다. 다른 스크립트나 알림에서 읽을 때 사용합니다.
-문서에는 형식 버전 `version`(현재 1), 저장 경로 `destination`, `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`, 같은 역사의 설정 저장소 `sameHistoryAs`)가 들어 있습니다.
+문서에는 형식 버전 `version`(현재 1), 저장 경로 `destination`, `offline`, `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`, 같은 역사의 설정 저장소 `sameHistoryAs`)가 들어 있습니다.
 종료 코드는 `--json`이 없을 때와 같습니다.
 
 설정에 있는 저장소를 점검하면 `entries`의 해당 항목에 `localWork`가 들어갑니다. 로컬 변경으로 `SKIP`된 저장소에도 표시하며, `MISSING`·`ERROR`·`EXTRA`·`PARTIAL` 항목에는 표시하지 않습니다.

@@ -37,6 +37,20 @@ class CliTests(unittest.TestCase):
             self.assertEqual(app.main(), 0)
         run.assert_called_once_with(Path("batch.json"), True, None, interactive=False)
 
+    def test_offline_requires_status_and_rejects_fetch(self):
+        for flags, message in (
+            (["--offline"], "--offline requires --status"),
+            (["--status", "--offline", "--fetch"], "--offline cannot be combined with --fetch"),
+        ):
+            errors = io.StringIO()
+            with self.subTest(flags=flags), patch("sys.argv", ["repo-cloner", *flags]), \
+                    redirect_stderr(errors), patch.object(app, "run") as run:
+                with self.assertRaises(SystemExit) as caught:
+                    app.main()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn(message, errors.getvalue())
+                run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
