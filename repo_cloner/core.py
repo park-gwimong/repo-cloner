@@ -1118,6 +1118,34 @@ def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]
     return notes, bool(unpushed)
 
 
+def _local_work_counts(target: Path, tracking_ref: str | None) -> dict[str, int]:
+    """Count work on this PC. The status report checks linked worktrees separately."""
+    unpushed = 0
+    other = ["rev-list", "--count", "--branches", "--not", "--remotes"]
+    # A skipped worktree may have an unborn HEAD. In that case all local branches are other branches.
+    if tracking_ref is not None or _oid(target, "HEAD", None, optional=True) is not None:
+        unpushed = _count(target, ["rev-list", "--count", "HEAD", "--not", tracking_ref or "--remotes"])
+        other.append("HEAD")
+
+    status = _git_required(target, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None)
+    paths = iter(status.split("\0"))
+    changed = 0
+    for entry in paths:
+        if not entry:
+            break
+        changed += 1
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(paths, None)  # A rename or copy has a second path in the same entry.
+
+    return {
+        "unpushedCommits": unpushed,
+        "otherBranchCommits": _count(target, other),
+        "changedFiles": changed,
+        "stashes": len(_git_required(target, ["stash", "list", "--format=%H"], None).splitlines()),
+        "dirtyWorktrees": 0,
+    }
+
+
 def _is_worktree_root(target: Path) -> bool:
     """True when target is the root of its own Git worktree, not a folder inside another one."""
     if not _present(target / ".git"):
@@ -1131,26 +1159,32 @@ def _is_worktree_root(target: Path) -> bool:
     )
 
 
-def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
+def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] | None]:
     """Read-only local state of one target; uses the same checks as update."""
     if not (target.exists() or target.is_symlink() or _is_reparse_point(target)):
-        return "missing", "not cloned yet; batch will clone it"
+        return "missing", "not cloned yet; batch will clone it", None
     if not target.is_dir() or target.is_symlink() or _is_reparse_point(target):
-        return "skip", "existing path is not a regular directory"
+        return "skip", "existing path is not a regular directory", None
     if _remote_identity(repo.url) is None:
-        return "skip", "configured remote URL is not safely identifiable"
+        try:
+            counts = _local_work_counts(target, None) if _is_worktree_root(target) else None
+        except ClonerError:
+            counts = None
+        return "skip", "configured remote URL is not safely identifiable", counts
     try:
         snapshot = _snapshot(target, repo.url, None, repo.untracked)
     except _SkipUpdate as exc:
         detail = f"{exc}; batch will skip it"
+        counts = None
         if _is_worktree_root(target):
             try:
                 detail = "; ".join([detail, *_local_only_work(target, exclude_head=False)[0]])
+                counts = _local_work_counts(target, None)
             except ClonerError:
                 pass  # The extra report is best effort; the SKIP reason stands.
-        return "skip", detail
+        return "skip", detail, counts
     except ClonerError as exc:
-        return "error", str(exc)
+        return "error", str(exc), None
     try:
         tracking = _oid(target, snapshot.upstream.tracking_ref, None, optional=True)
         if tracking is None:
@@ -1167,6 +1201,7 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
                 state, detail = "ok", "up to date"
         # Without a tracking ref nothing compares HEAD, so its commits count here too.
         notes, unpushed = _local_only_work(target, exclude_head=tracking is not None)
+        counts = _local_work_counts(target, snapshot.upstream.tracking_ref if tracking is not None else None)
         if unpushed and state in ("ok", "behind"):
             if state == "ok":
                 detail = "current branch up to date" if tracking is not None else detail
@@ -1183,11 +1218,11 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str]:
         if _uses_lfs(target) and not _lfs_installed():
             notes.append(_LFS_WARNING)
     except ClonerError as exc:
-        return "error", str(exc)
+        return "error", str(exc), None
     if notes:
         state = "warn" if state == "ok" else state
         detail = "; ".join([detail, *notes])
-    return state, detail
+    return state, detail, counts
 
 
 def _fetch_tracking(repo: Repository, target: Path) -> str | None:
@@ -1288,10 +1323,10 @@ def _real_key(path: Path) -> str:
     return _normalize_path(os.path.realpath(path))
 
 
-def _worktree_notes(target: Path, known: set[str]) -> list[str]:
+def _worktree_notes(target: Path, known: set[str]) -> tuple[list[str], int]:
     """Record target's linked worktrees in known; note those with uncommitted changes, which exist only here."""
     if not _is_worktree_root(target):
-        return []
+        return [], 0
     dirty = []
     for worktree in _linked_worktrees(target):
         known.add(_real_key(worktree))
@@ -1301,9 +1336,9 @@ def _worktree_notes(target: Path, known: set[str]) -> list[str]:
         except ClonerError:
             continue
     if not dirty:
-        return []
+        return [], 0
     shown = ", ".join(dirty[:3]) + (f", and {len(dirty) - 3} more" if len(dirty) > 3 else "")
-    return [f"uncommitted changes in {len(dirty)} linked worktree(s): {shown}"]
+    return [f"uncommitted changes in {len(dirty)} linked worktree(s): {shown}"], len(dirty)
 
 
 def _root_commits(target: Path) -> frozenset[str]:
@@ -1456,8 +1491,11 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
     counts = dict.fromkeys(_STATUS_STATES, 0)
     entries = []
 
-    def emit(state: str, name: str, detail: str, path: Path, inside=(), same: str | None = None) -> None:
+    def emit(state: str, name: str, detail: str, path: Path, inside=(), same: str | None = None,
+             local_work: dict[str, int] | None = None) -> None:
         entry = {"state": state, "name": name, "detail": detail, "path": str(path)}
+        if local_work is not None:
+            entry["localWork"] = local_work
         if same:
             entry["sameHistoryAs"] = same
         if inside:
@@ -1484,16 +1522,19 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
         for repo, parent, label in tasks:
             target = parent / repo.name
             note = _fetch_tracking(repo, target) if fetch else None
-            state, detail = _inspect(repo, target)
+            state, detail, local_work = _inspect(repo, target)
             if state not in ("missing", "error"):
-                for extra_note in _worktree_notes(target, worktrees):
+                notes, dirty = _worktree_notes(target, worktrees)
+                if local_work is not None:
+                    local_work["dirtyWorktrees"] = dirty
+                for extra_note in notes:
                     state = "warn" if state == "ok" else state
                     detail = f"{detail}; {extra_note}"
             if note:
                 state = "warn" if state == "ok" else state
                 detail = f"{detail}; {note}"
             counts[state] += 1
-            emit(state, f"{label}/{repo.name}", detail, target)
+            emit(state, f"{label}/{repo.name}", detail, target, local_work=local_work)
             configured.append((f"{label}/{repo.name}", target))
             if state == "missing":
                 pending.append((f"{label}/{repo.name}", repo.url))

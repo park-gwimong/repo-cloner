@@ -47,6 +47,16 @@ python repo_cloner.py --status --json --config batch.json > status.json
 문서에는 형식 버전 `version`(현재 1), 저장 경로 `destination`, `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`, 같은 역사의 설정 저장소 `sameHistoryAs`)가 들어 있습니다.
 종료 코드는 `--json`이 없을 때와 같습니다.
 
+설정에 있는 저장소를 점검하면 `entries`의 해당 항목에 `localWork`가 들어갑니다. 로컬 변경으로 `SKIP`된 저장소에도 표시하며, `MISSING`·`ERROR`·`EXTRA`·`PARTIAL` 항목에는 표시하지 않습니다.
+
+| `localWork` 필드 | 의미 |
+| --- | --- |
+| `unpushedCommits` | `HEAD`의 커밋 중 upstream의 원격 추적 브랜치에 없는 커밋 수. `SKIP` 등으로 비교할 브랜치를 확인하지 못하면 어느 원격 추적 브랜치에도 없는 커밋만 셉니다. |
+| `otherBranchCommits` | 다른 로컬 브랜치의 커밋 중 `HEAD`와 모든 원격 추적 브랜치에서 도달할 수 없는 커밋 수. 여러 브랜치에 있는 같은 커밋은 한 번만 셉니다. |
+| `changedFiles` | 추적하지 않는 파일을 포함한 `git status --porcelain=v1 -z --untracked-files=normal` 항목 수. 이름을 바꾼 파일은 하나로 셉니다. |
+| `stashes` | 저장소의 stash 항목 수 |
+| `dirtyWorktrees` | 커밋하지 않은 변경이 있는 linked worktree 수 |
+
 ## 이 PC에만 있는 작업과 EXTRA
 
 다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
