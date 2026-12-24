@@ -7,6 +7,7 @@
 
 ### 추가
 
+- `--status --fetch`에도 `jobs`를 적용해 여러 저장소를 동시에 fetch할 수 있습니다. 결과는 설정 순서대로 표시합니다.
 - `--status --offline`으로 네트워크와 인증 정보 없이 로컬 작업과 마지막 fetch 기준의 차이를 점검합니다. `jobs`로 여러 저장소를 동시에 점검할 수 있습니다. `MISSING`·`EXTRA`와 원격 URL 불일치는 확인하지 않습니다. `--status --json`에는 오프라인 점검 여부를 나타내는 `offline` 필드가 추가됩니다.
 - `--status --json`이 설정 저장소별로 push하지 않은 커밋 수(현재 브랜치와 다른 브랜치 구분), 변경된 파일 수, stash 수, 커밋하지 않은 변경이 있는 linked worktree 수를 `localWork`에 표시합니다. 로컬 변경으로 `SKIP`된 저장소도 포함합니다.
 - 토큰을 JSON 파일에 적지 않고 이미 보관된 곳에서 읽을 수 있습니다. 인증 파일이나 source에 `token` 대신 `"tokenFrom": "gh"`(GitHub CLI의 `gh auth token`) 또는 `"tokenFrom": "git-credential"`(Git credential helper: Windows 자격 증명 관리자, macOS 키체인 등)을 적습니다. 로그인 정보는 그 source가 조회하는 서비스의 호스트로만 찾으므로 설정 파일이 저장된 값을 다른 서버로 보내게 할 수 없습니다. 조회는 Git의 입력 요청을 끄고 60초 제한으로 실행합니다. TUI의 인증 파일에도 쓸 수 있습니다.

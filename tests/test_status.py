@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -614,6 +615,84 @@ class StatusTests(GitTestCase):
         line = self.line(output, "target")
         self.assertTrue(line.startswith("WARN "))
         self.assertIn("fetch failed (Git command failed (exit 128)); comparison uses the last fetch", line)
+
+    def fetch_three(self, jobs):
+        source = self.team_source()
+        for name in ("zulu", "alpha"):
+            self.clone_of(self.fixture.remote, self.team / name)
+            source["repositories"].append({"name": name, "url": str(self.fixture.remote)})
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [source], "jobs": jobs}),
+                          encoding="utf-8")
+        report = io.StringIO()
+        code, _ = self.run_quiet(app.run, config, status=True, fetch=True, json_out=report)
+        return code, json.loads(report.getvalue())["entries"]
+
+    def test_fetch_runs_in_parallel_with_jobs(self):
+        barrier = threading.Barrier(3, timeout=5)
+
+        def fetch_together(repo, target):
+            barrier.wait()
+            self.assertEqual(target, self.team / repo.name)
+            self.assertEqual(app._unattended.get(), {})
+
+        with patch.object(app, "_is_terminal", return_value=True), \
+                patch.object(app, "_fetch_tracking", side_effect=fetch_together) as fetch:
+            code, entries = self.fetch_three(jobs=3)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(code, 0, entries)
+        self.assertEqual([entry["name"] for entry in entries], ["team/target", "team/zulu", "team/alpha"])
+        self.assertIsNone(app._unattended.get())
+
+    def test_parallel_fetch_exception_becomes_warn_for_that_repository(self):
+        def failing(repo, target):
+            if repo.name == "zulu":
+                raise OSError("cannot fetch zulu")
+
+        with patch.object(app, "_fetch_tracking", side_effect=failing):
+            code, entries = self.fetch_three(jobs=3)
+        self.assertEqual(code, 1)
+        self.assertEqual([(entry["name"], entry["state"]) for entry in entries],
+                         [("team/target", "ok"), ("team/zulu", "warn"), ("team/alpha", "ok")])
+        self.assertIn("fetch failed (OSError); comparison uses the last fetch", entries[1]["detail"])
+
+    def test_parallel_fetch_interrupt_cancels_queued_fetch(self):
+        busy = threading.Barrier(3, timeout=5)
+        release = threading.Event()
+
+        class Pool(app.ThreadPoolExecutor):
+            def submit(self, *args, **kwargs):
+                future = super().submit(*args, **kwargs)
+                future.add_done_callback(lambda _: release.set())
+                return future
+
+        def fetch(repo, target):
+            # Keep both workers busy until cancellation of the queued fetch releases them.
+            if repo.name != "alpha":
+                busy.wait()
+                release.wait(5)
+
+        def interrupt():
+            busy.wait()
+            raise KeyboardInterrupt
+
+        with patch.object(app, "ThreadPoolExecutor", Pool), \
+                patch.object(Future, "result", side_effect=interrupt), \
+                patch.object(app, "_fetch_tracking", side_effect=fetch) as tracking, \
+                self.assertRaises(KeyboardInterrupt):
+            self.fetch_three(jobs=2)
+        self.assertCountEqual([call.args[0].name for call in tracking.call_args_list], ["target", "zulu"])
+
+    def test_jobs_one_keeps_sequential_fetch(self):
+        calls = []
+
+        def record(repo, target):
+            calls.append((repo.name, threading.current_thread()))
+
+        with patch.object(app, "_fetch_tracking", side_effect=record):
+            code, _ = self.fetch_three(jobs=1)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [(name, threading.main_thread()) for name in ("target", "zulu", "alpha")])
 
     def test_fetch_leaves_a_repository_with_local_changes_alone(self):
         (self.target / "scratch.txt").write_text("local\n", encoding="utf-8")
