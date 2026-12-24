@@ -146,9 +146,11 @@ class StatusTests(GitTestCase):
         (target / "a.txt").write_text("a", encoding="utf-8")
         self.fixture.git(target, "add", "a.txt")
         self.fixture.git(target, "commit", "-m", "a")
-        state, detail = app._inspect(app.Repository("fresh", str(empty)), target)
+        state, detail, counts = app._inspect(app.Repository("fresh", str(empty)), target)
         self.assertEqual(state, "ahead")
         self.assertIn("1 unpushed commit(s) on local branches: main", detail)
+        self.assertEqual(counts["unpushedCommits"], 1)
+        self.assertEqual(counts["otherBranchCommits"], 0)
 
     def test_ahead_from_other_branch_says_current_branch_is_up_to_date(self):
         self.commit_on_branch("feature")
@@ -696,6 +698,67 @@ class StatusTests(GitTestCase):
         self.assertEqual(states["team/target"]["state"], "ok")
         self.assertEqual(states["team/target"]["path"], str(self.target))
         self.assertEqual(states["team/side"]["state"], "extra")
+        self.assertNotIn("localWork", states["team/side"])
+
+    def json_entries(self, *other_names):
+        source = self.team_source()
+        source["repositories"] += [{"name": name, "url": str(self.fixture.remote)} for name in other_names]
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [source]}), encoding="utf-8")
+        report = io.StringIO()
+        self.run_quiet(app.run, config, status=True, json_out=report)
+        return json.loads(report.getvalue())["entries"]
+
+    def test_json_reports_local_work_counts(self):
+        self.commit("local")
+        self.commit_on_branch("feature")
+        (self.target / "file.txt").write_text("stashed\n", encoding="utf-8")
+        self.fixture.git(self.target, "stash")
+        (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        (self.target / "draft.txt").write_text("untracked\n", encoding="utf-8")
+        commands, spying = self.git_commands()
+        with spying:
+            entry = self.json_entries()[0]
+        self.assertEqual(entry["localWork"], {"unpushedCommits": 1, "otherBranchCommits": 1,
+                                              "changedFiles": 2, "stashes": 1, "dirtyWorktrees": 0})
+        self.assertFalse([command for command in commands if "--no-optional-locks" not in command])
+
+    def test_skipped_repository_reports_changed_files(self):
+        (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
+        entry = self.json_entries()[0]
+        self.assertEqual(entry["state"], "skip")
+        self.assertEqual(entry["localWork"]["changedFiles"], 1)
+
+    def test_dirty_linked_worktree_is_counted(self):
+        worktree = self.team / "wt"
+        self.fixture.git(self.target, "worktree", "add", str(worktree))
+        (worktree / "file.txt").write_text("edited\n", encoding="utf-8")
+        entry = self.json_entries()[0]
+        self.assertEqual(entry["state"], "warn")
+        self.assertEqual(entry["localWork"]["dirtyWorktrees"], 1)
+        self.assertEqual(entry["localWork"]["changedFiles"], 0)
+
+    def test_missing_entry_has_no_local_work(self):
+        (self.team / ".clone-abc123").mkdir()
+        (self.team / "broken" / ".git").mkdir(parents=True)
+        entries = {entry["state"]: entry for entry in self.json_entries("new-one", "broken")}
+        self.assertNotIn("localWork", entries["missing"])
+        self.assertNotIn("localWork", entries["error"])
+        self.assertNotIn("localWork", entries["partial"])
+        self.assertEqual(entries["ok"]["localWork"], {"unpushedCommits": 0, "otherBranchCommits": 0,
+                                                      "changedFiles": 0, "stashes": 0, "dirtyWorktrees": 0})
+
+    def test_local_work_uses_the_upstream_or_all_remotes_when_skipped(self):
+        self.commit("local")
+        self.fixture.git(self.target, "update-ref", "refs/remotes/origin/backup", "HEAD")
+        entry = self.json_entries()[0]
+        self.assertEqual(entry["localWork"]["unpushedCommits"], 1)
+        # A rename has two NUL-terminated paths but is one status entry.
+        self.fixture.git(self.target, "mv", "file.txt", "renamed.txt")
+        entry = self.json_entries()[0]
+        self.assertEqual(entry["state"], "skip")
+        self.assertEqual(entry["localWork"]["unpushedCommits"], 0)
+        self.assertEqual(entry["localWork"]["changedFiles"], 1)
 
     def test_cli_json_keeps_stdout_for_the_document(self):
         config = self.fixture.root / "status.json"
@@ -788,7 +851,7 @@ class SubmoduleTests(GitTestCase):
 
     def test_status_reports_uninitialized_submodules(self):
         self.run_quiet(app.clone, self.repo("plain", submodules=False), self.fixture.root, False)
-        state, detail = app._inspect(self.repo("plain"), self.fixture.root / "plain")
+        state, detail, _ = app._inspect(self.repo("plain"), self.fixture.root / "plain")
         self.assertEqual(state, "warn")
         self.assertIn("submodules not initialized", detail)
         self.assertEqual(app._inspect(self.repo("plain", submodules=False), self.fixture.root / "plain")[0], "ok")

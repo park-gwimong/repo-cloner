@@ -157,7 +157,9 @@ class SourceDestinationTests(SourceTestCase):
         self.assertTrue((inside / app._LOCK_NAME).exists())
         # A folder a source names is not reported as unused by the configuration.
         (inside / "repo" / ".git").mkdir(parents=True)
-        with patch.object(app, "_inspect", return_value=("ok", "up to date")):
+        local_work = {"unpushedCommits": 0, "otherBranchCommits": 0, "changedFiles": 0,
+                      "stashes": 0, "dirtyWorktrees": 0}
+        with patch.object(app, "_inspect", return_value=("ok", "up to date", local_work)):
             code, _, output = self.run_batch(document, status=True)
         self.assertNotIn("EXTRA", output)
 
