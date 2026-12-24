@@ -242,14 +242,16 @@ FAIL  company/OPS/web-admin | Clone failed (CalledProcessError) | .../company/OP
 }
 ```
 
-`jobs`가 2 이상이면 다음이 달라집니다.
+batch에서 `jobs`가 2 이상이면 다음이 달라집니다.
 
 - 터미널에서 실행해도 Git·SSH가 입력을 묻지 않고 실패합니다(터미널 없이 실행한 batch와 같은 설정). 여러 프로세스의 질문을 구분할 수 없기 때문입니다. SSH 키 암호는 미리 ssh-agent에 등록해 두세요.
 - 저장소별 `RUNNING` 줄과 Git 전송 진행률을 출력하지 않고, 끝난 순서대로 `Progress: 완료 수/전체` 줄을 출력합니다. 여러 저장소의 줄이 섞일 수 있습니다.
 - `Needs attention` 요약은 설정 순서대로 나열합니다.
 - Ctrl+C를 누르면 새 저장소를 시작하지 않고, 실행 중이던 Git 명령이 끝나면 종료합니다.
+  `--status --fetch`에서도 `jobs`가 2 이상일 때 Ctrl+C를 누르면 새 저장소의 fetch를 시작하지 않고 실행 중인 Git 명령이 모두 끝난 뒤 종료합니다.
 
-TUI와 `--dry-run`, `--status`에는 적용되지 않습니다. 호스트가 동시 접속 수를 제한하면 값을 낮추세요.
+[`--status --fetch`](STATUS.md#원격의-최신-커밋까지-비교---fetch)에도 `jobs`가 적용됩니다. 여러 저장소를 동시에 fetch해도 결과는 설정 순서대로 표시합니다.
+`--status --offline`에서는 로컬 점검에 적용됩니다. TUI와 `--dry-run`에는 적용되지 않습니다. 호스트가 동시 접속 수를 제한하면 값을 낮추세요.
 
 ## 자동화와 로그
 

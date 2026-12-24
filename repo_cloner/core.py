@@ -1269,6 +1269,9 @@ def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
     return state, detail, counts
 
 
+_FETCH_FAILURE_NOTE = "fetch failed ({}); comparison uses the last fetch"
+
+
 def _fetch_tracking(repo: Repository, target: Path) -> str | None:
     """Refresh the upstream tracking ref exactly as update does, leaving the worktree alone.
 
@@ -1279,11 +1282,10 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
     if (not target.is_dir() or target.is_symlink() or _is_reparse_point(target)
             or _remote_identity(repo.url) is None):
         return None
-    failed = "fetch failed ({}); comparison uses the last fetch"
     try:
         temporary, hooks_path = _prepare_hooks(target)
     except (OSError, ClonerError) as exc:
-        return failed.format(type(exc).__name__)
+        return _FETCH_FAILURE_NOTE.format(type(exc).__name__)
     note: str | None = None
     try:
         try:
@@ -1301,7 +1303,7 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
         except _SkipUpdate:
             pass
         except ClonerError as exc:
-            note = failed.format(exc)
+            note = _FETCH_FAILURE_NOTE.format(exc)
         try:
             if note is None and repo.fetch_all:
                 # As in batch: also for a repository the update would skip, when its remote is the configured one.
@@ -1309,7 +1311,7 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
                 if remote is not None:
                     _fetch_all(target, remote, hooks_path)
         except ClonerError as exc:
-            note = failed.format(exc)
+            note = _FETCH_FAILURE_NOTE.format(exc)
     finally:
         try:
             temporary.cleanup()
@@ -1552,6 +1554,22 @@ def _status_entry(state: str, name: str, detail: str, path: Path, local_work: di
     return entry
 
 
+def _parallel_status(jobs: int, worker, arguments, on_error) -> Iterator:
+    """Run each status task in its own context and yield results in submission order."""
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(copy_context().run, worker, *args) for args in arguments]
+        try:
+            for future in futures:
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    result = on_error(exc)
+                yield result
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+
+
 def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs: int = 1) -> int:
     """Report repositories found on disk without enumerating the remote sources."""
     print("Status: offline local check (no network); MISSING and EXTRA are not reported", flush=True)
@@ -1582,14 +1600,10 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
     try:
         tasks = list(targets()) if jobs > 1 else targets()
         if jobs > 1 and len(tasks) > 1:
-            with ThreadPoolExecutor(max_workers=jobs) as pool:
-                futures = [pool.submit(copy_context().run, _inspect_offline, target) for _, target in tasks]
-                for (name, target), future in zip(tasks, futures, strict=True):
-                    try:
-                        result = future.result()
-                    except Exception as exc:
-                        result = "error", str(exc), None
-                    emit(name, target, result)
+            args = ((target,) for _, target in tasks)
+            results = _parallel_status(jobs, _inspect_offline, args, lambda exc: ("error", str(exc), None))
+            for (name, target), result in zip(tasks, results, strict=True):
+                emit(name, target, result)
         else:
             for name, target in tasks:
                 emit(name, target, _inspect_offline(target))
@@ -1599,7 +1613,8 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
 
 
 def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
-                   top_folders: set[str] | None = None, *, fetch: bool = False, json_out=None) -> int:
+                   top_folders: set[str] | None = None, *, fetch: bool = False, json_out=None,
+                   jobs: int = 1) -> int:
     """Compare the configuration with the disk; changes nothing unless fetch is requested.
 
     With json_out the report is written there as one JSON document instead of lines.
@@ -1629,12 +1644,21 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
     pending: list[tuple[str, str]] = []  # not cloned yet; their remotes may explain an EXTRA repository
     match = _HistoryMatcher(configured, pending if fetch else None)
     worktrees: set[str] = set()  # linked worktrees of configured repositories: part of them, not EXTRA
-    # Without a terminal nobody can answer a Git or SSH prompt during the fetch.
-    token = _unattended.set({}) if fetch and not _is_terminal(sys.stdin) else None
+    # Parallel Git or SSH prompts would be indistinguishable even at a terminal.
+    parallel_fetch = fetch and jobs > 1 and len(tasks) > 1
+    token = _unattended.set({}) if parallel_fetch or (fetch and not _is_terminal(sys.stdin)) else None
     try:
-        for repo, parent, label in tasks:
+        fetch_notes = None
+        if parallel_fetch:
+            args = ((repo, parent / repo.name) for repo, parent, _ in tasks)
+            fetch_notes = list(_parallel_status(
+                jobs, _fetch_tracking, args, lambda exc: _FETCH_FAILURE_NOTE.format(type(exc).__name__)))
+        for index, (repo, parent, label) in enumerate(tasks):
             target = parent / repo.name
-            note = _fetch_tracking(repo, target) if fetch else None
+            if fetch_notes is not None:
+                note = fetch_notes[index]
+            else:
+                note = _fetch_tracking(repo, target) if fetch else None
             state, detail, local_work = _inspect(repo, target)
             if state not in ("missing", "error"):
                 notes, dirty = _worktree_notes(target, worktrees)
@@ -2205,7 +2229,8 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         tasks = [tasks[index] for index in selected]
         origins = [origins[index] for index in selected]
     if status:
-        return _status_report(tasks, counts["failed"], root, top_folders, fetch=fetch, json_out=json_out)
+        return _status_report(tasks, counts["failed"], root, top_folders, fetch=fetch, json_out=json_out,
+                              jobs=jobs)
     print(f"Targets: {len(tasks)} repositories", flush=True)
     preview = []
     print("# | Source / Repository | Action | Destination", flush=True)

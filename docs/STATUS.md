@@ -59,8 +59,12 @@ detached HEAD, 첫 커밋이 없는 저장소, rebase 등 Git 작업이 진행 �
 
 `--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
 원격의 최신 커밋까지 비교하려면 `--fetch`를 더합니다. batch가 갱신할 때와 같은 방식으로 현재 브랜치의 upstream만 fetch하고 작업 트리와 로컬 브랜치는 바꾸지 않습니다.
-batch가 건너뛸 저장소(로컬 변경, URL 불일치 등)는 fetch하지 않습니다. fetch가 실패한 저장소는 `WARN`으로 표시하고 마지막 fetch 기준으로 비교합니다.
+batch가 건너뛸 저장소(로컬 변경, URL 불일치 등)는 fetch하지 않습니다.
 `"fetchAll": true`인 저장소는 다른 원격 브랜치와 새 태그 정보도 받으며, 로컬 변경으로 건너뛰는 저장소도 원격 URL이 일치하면 받습니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+
+설정의 [`jobs`](BATCH.md#동시에-여러-저장소-처리-jobs)(기본값 1, 범위 1~16)로 동시에 fetch할 저장소 수를 정합니다.
+여러 저장소를 동시에 fetch할 때는 터미널에서도 Git·SSH가 입력을 기다리지 않습니다. 모든 fetch가 끝나면 설정 순서대로 점검하고 결과를 표시합니다.
+한 저장소의 fetch가 실패해도 나머지 저장소는 계속 점검합니다. 실패한 저장소는 마지막 fetch 기준으로 비교하고, 결과가 `OK`이면 `WARN`으로 표시합니다.
 
 ```bash
 python repo_cloner.py --status --fetch --config batch.json
