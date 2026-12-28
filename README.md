@@ -247,13 +247,15 @@ Choose one of `--tui`, `--batch`, `-i` and `--status`. The options `--offline`, 
 
 ## Safe updates and exit codes
 
-A path that does not exist is cloned. An existing clone is fast-forwarded to its current upstream only after these checks pass, and is skipped otherwise:
+A path that does not exist is cloned. In an existing clone, batch fast-forwards the current branch to its upstream only when all of the following conditions hold.
 
-- the remote URL is exactly the one the provider reports;
-- there are no local modifications, untracked files or a Git operation in progress;
-- the current branch has a single, unambiguous upstream.
+- The remote URL exactly matches the one the provider reports.
+- There are no local modifications or untracked files, and no Git operation is in progress.
+- The current branch has a single, unambiguous upstream.
 
-Local commits are kept. Submodules are only touched with `"submodules": true`, other branches and tags are only fetched with `"fetchAll": true`, and clones with only untracked files are only updated with `"allowUntracked": true`. `UPDATE?` in a preview marks a candidate; the remote is checked during the run.
+Local commits are kept. Submodules are updated only with `"submodules": true`. If the only changes are untracked files, set `"allowUntracked": true` to update the current branch without overwriting them. `UPDATE?` in a preview marks a candidate whose remote is checked during the run.
+
+With `"fetchAll": true`, batch also fetches other remote branches and new tags. It fast-forwards local branches that are behind their upstream on that remote and aren't checked out in any worktree. This can happen even when local changes cause batch to skip the current branch. `--status --fetch` reports branches that are behind and leaves all local branches in place.
 
 A run ends with the counts `cloned`, `updated`, `unchanged`, `skipped`, `planned` and `failed`, and lists every skipped or failed repository again with its reason. A failure does not stop the remaining repositories, and completed work is not rolled back when a run is interrupted. A failed clone can leave a `.clone-<random>` folder; check the printed path before you run again.
 

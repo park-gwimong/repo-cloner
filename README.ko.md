@@ -261,14 +261,17 @@ TUI는 인증 전용 형식만 받습니다. `sources`가 있는 전체 설정 �
 
 ## 안전한 갱신과 종료 코드
 
-없는 경로는 clone합니다. 기존 clone은 아래 검사를 모두 통과할 때만 현재 upstream으로 fast-forward하고, 그렇지 않으면 건너뜁니다.
+없는 경로는 clone합니다. 기존 clone의 현재 브랜치는 아래 검사를 모두 통과할 때만 upstream으로 fast-forward합니다.
 
 - 원격 URL이 서비스가 알려 준 주소와 정확히 같다.
 - 로컬 수정, untracked 파일, 진행 중인 Git 작업이 없다.
 - 현재 브랜치의 upstream이 하나로 분명하다.
 
-로컬 커밋은 보존합니다. 서브모듈은 `"submodules": true`일 때만, 다른 브랜치·태그 정보는 `"fetchAll": true`일 때만 받고, untracked 파일만 있는 clone은 `"allowUntracked": true`일 때만 갱신합니다.
+로컬 커밋은 보존합니다. 서브모듈은 `"submodules": true`일 때만 갱신합니다. untracked 파일만 있는 경우에도 현재 브랜치를 갱신하려면 `"allowUntracked": true`로 설정하세요.
 미리 보기의 `UPDATE?`는 갱신 후보라는 뜻이며 원격은 실제 실행에서 확인합니다.
+
+`"fetchAll": true`이면 batch는 다른 원격 브랜치와 새 태그도 받고, 어느 worktree에도 체크아웃되지 않은 로컬 브랜치가 같은 원격의 upstream보다 뒤처졌으면 fast-forward합니다.
+로컬 변경으로 현재 브랜치를 건너뛴 경우에도 적용합니다. `--status --fetch`는 뒤처진 브랜치를 알려 주고 로컬 브랜치는 그대로 둡니다.
 
 실행이 끝나면 `cloned`, `updated`, `unchanged`, `skipped`, `planned`, `failed`를 집계하고, 건너뛰거나 실패한 저장소를 사유와 함께 다시 나열합니다.
 실패한 저장소가 있어도 나머지를 계속 처리하며, 도중에 중단해도 이미 완료한 작업은 되돌리지 않습니다.

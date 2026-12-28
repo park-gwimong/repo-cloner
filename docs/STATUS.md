@@ -13,8 +13,8 @@ python repo_cloner.py --status --config batch.json
 
 | 상태 | 의미 |
 | --- | --- |
-| `OK` | 최신 상태 (마지막 fetch 기준) |
-| `BEHIND` | 원격보다 뒤처짐. batch가 fast-forward |
+| `OK` | 현재 브랜치가 최신 상태 (마지막 fetch 기준) |
+| `BEHIND` | 현재 브랜치가 원격보다 뒤처짐. batch가 fast-forward |
 | `AHEAD` | **push하지 않은 로컬 커밋** 있음(현재 브랜치 또는 다른 로컬 브랜치). PC를 옮기기 전에 push 필요 |
 | `DIVERGED` | 로컬과 원격이 갈라짐. batch는 건너뜀 |
 | `MISSING` | 아직 clone하지 않음. batch가 clone |
@@ -25,6 +25,10 @@ python repo_cloner.py --status --config batch.json
 | `ERROR` | Git 검사 실패 |
 
 모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
+
+현재 브랜치 외에 각자의 upstream보다 뒤처진 로컬 브랜치가 있으면 `5 other branch(es) behind upstream: a, b, c, +2 more`처럼
+이름을 세 개까지 표시하고 나머지는 개수로 나타냅니다. `fetchAll` 설정과 관계없이 `--offline`에서도 표시하며, `SKIP`에는 붙이지 않습니다.
+이 안내만으로는 상태나 종료 코드가 바뀌지 않습니다. `OK`는 그대로 `OK`이고, JSON에서는 기존 `detail`에만 덧붙입니다.
 
 ## 네트워크 없이 점검 (`--offline`)
 
@@ -58,9 +62,10 @@ detached HEAD, 첫 커밋이 없는 저장소, rebase 등 Git 작업이 진행 �
 ## 원격의 최신 커밋까지 비교 (`--fetch`)
 
 `--status`는 fetch하지 않으므로 원격의 최신 커밋은 반영하지 않습니다. 원격 목록 조회에는 batch와 같은 API 인증이 필요합니다.
-원격의 최신 커밋까지 비교하려면 `--fetch`를 더합니다. batch가 갱신할 때와 같은 방식으로 현재 브랜치의 upstream만 fetch하고 작업 트리와 로컬 브랜치는 바꾸지 않습니다.
+원격의 최신 커밋까지 비교하려면 `--fetch`를 더합니다. 기본값에서는 현재 브랜치의 upstream만 fetch하며,
 batch가 건너뛸 저장소(로컬 변경, URL 불일치 등)는 fetch하지 않습니다.
 `"fetchAll": true`인 저장소는 다른 원격 브랜치와 새 태그 정보도 받으며, 로컬 변경으로 건너뛰는 저장소도 원격 URL이 일치하면 받습니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+`--status --fetch`는 `fetchAll`을 켜도 작업 트리와 로컬 브랜치를 바꾸지 않습니다.
 
 설정의 [`jobs`](BATCH.md#동시에-여러-저장소-처리-jobs)(기본값 1, 범위 1~16)로 동시에 fetch할 저장소 수를 정합니다.
 여러 저장소를 동시에 fetch할 때는 터미널에서도 Git·SSH가 입력을 기다리지 않습니다. 모든 fetch가 끝나면 설정 순서대로 점검하고 결과를 표시합니다.
@@ -92,7 +97,7 @@ python repo_cloner.py --status --json --config batch.json > status.json
 
 ## 이 PC에만 있는 작업과 EXTRA
 
-다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 표시하지 않습니다.
+다른 로컬 브랜치의 커밋은 어느 원격 추적 브랜치(마지막 fetch 기준)에도 없을 때만 push 안 한 것으로 봅니다. 커밋 없이 만든 브랜치는 push 안 한 작업으로 표시하지 않습니다.
 `SKIP` 저장소에도 다른 브랜치의 push 안 한 커밋과 stash가 있으면 사유 뒤에 함께 표시합니다.
 EXTRA는 source 폴더 안의 저장소와, 저장 경로 바로 아래 폴더 중 어떤 source도 쓰지 않으면서 Git 저장소가 있는 폴더(두 단계 안)를 표시합니다.
 

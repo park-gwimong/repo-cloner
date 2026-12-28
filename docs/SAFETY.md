@@ -44,10 +44,20 @@ local-only 또는 diverged 커밋은 보존하고 `skipped`로 끝납니다.
 작업 파일, index, 로컬 branch 커밋은 보호됩니다.
 
 `"fetchAll": true`인 저장소는 예외로, 위 단계가 끝난 뒤 `git fetch --prune --no-prune-tags --no-recurse-submodules -- <upstream 원격>`을
-한 번 더 실행합니다. 이 명령은 현재 브랜치의 것을 포함해 그 원격의 모든 tracking ref를 원격 상태로 갱신·삭제하고(비교·교환 없이) 새 태그를 만듭니다. 작업 파일, index,
-로컬 branch, 이미 있는 태그는 바꾸지 않습니다. 작업 트리 상태 때문에 건너뛴 저장소에서도 실행하지만, upstream 원격의
+한 번 더 실행합니다. 이 명령은 현재 브랜치의 것을 포함해 그 원격의 모든 tracking ref를 원격 상태로 갱신·삭제하고(비교·교환 없이) 새 태그를 만듭니다.
+작업 트리 상태 때문에 건너뛴 저장소에서도 실행하지만, upstream 원격의
 URL이 위 기준으로 일치하는지 실행 직전에 다시 확인합니다. 그 원격의 fetch refspec 중 `refs/remotes/` 밖에 쓰는 것이 있으면
 로컬 branch나 태그가 바뀔 수 있으므로 실행하지 않고 `failed`로 끝냅니다. 태그 정리(`pruneTags`) 설정은 무시합니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+
+추가 fetch가 성공하면 batch는 기본 worktree와 모든 linked worktree에서 체크아웃 중인 브랜치를 제외합니다. 이름의 대소문자만 다른 브랜치도 함께 제외합니다.
+대상 worktree에 진행 중인 Git 작업이나 잠금이 있거나, 어느 worktree에서든 rebase·bisect가 진행 중이면 다른 브랜치는 하나도 옮기지 않습니다.
+이때 HEAD가 detached이거나 linked worktree 폴더가 사라져도 공통 Git 디렉터리에 남은 작업 기록을 확인합니다. worktree 목록 조회에 실패하면 `failed`로 끝냅니다.
+
+나머지 로컬 브랜치는 위와 같은 URL·upstream 검사를 통과하고, 방금 fetch한 원격을 추적하며, 현재 커밋이 추적 브랜치 커밋의 조상일 때만
+fast-forward합니다. symbolic ref는 건너뛰고, `git update-ref --no-deref`로 검사한 커밋 ID가 그대로일 때만 로컬 브랜치를 옮깁니다.
+그 사이에 바뀐 브랜치는 건너뜁니다. 오류가 나면 이미 옮긴 브랜치 이름을 알리고 되돌리지 않습니다.
+이 추가 단계는 작업 파일, index, HEAD, 기존 태그를 바꾸지 않습니다. `--status --fetch`는 로컬 브랜치를 옮기지 않습니다.
+
 갱신 명령은 저장된 hook 설정을 바꾸지 않고 작업 트리 밖의 빈 임시 hook 디렉터리를
 사용합니다. 기존 저장소에 실행하는 모든 Git 명령(update와 `--status` 검사)은 `-c core.fsmonitor=false`로
 저장소 설정에 적힌 fsmonitor 명령도 실행하지 않습니다. 단, Git LFS 같은 파일 필터(`filter.<이름>.clean`)는

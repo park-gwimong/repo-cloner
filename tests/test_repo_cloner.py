@@ -458,6 +458,231 @@ class ExistingUpdateTests(unittest.TestCase):
         self.fixture.git(writer, "push", "origin", name)
         self.fixture.git(writer, "checkout", "main")
 
+    def behind_branches(self, *names: str):
+        self.push_branch("side")
+        target = self.fixture.target
+        self.fixture.git(target, "fetch")
+        for name in names:
+            self.fixture.git(target, "branch", name)
+            self.fixture.git(target, "branch", "--set-upstream-to=origin/side", name)
+
+    def ref_oid(self, ref: str) -> str:
+        return self.fixture.git(self.fixture.target, "rev-parse", ref).stdout.strip()
+
+    def test_fetch_all_fast_forwards_only_other_branch_refs(self):
+        self.behind_branches("side", "topic/한글")
+        target = self.fixture.target
+        old, new = self.ref_oid("HEAD"), self.ref_oid("origin/side")
+        self.assertNotEqual(old, new)
+        self.fixture.git(target, "tag", "mine")
+        index = (target / ".git" / "index").read_bytes()
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.ref_oid("side"), new)
+        self.assertEqual(self.ref_oid("topic/한글"), new)
+        self.assertEqual(self.ref_oid("origin/side"), new)
+        self.assertEqual(self.ref_oid("mine"), old)
+        self.assertEqual(self.ref_oid("HEAD"), old)
+        self.assertEqual(self.fixture.git(target, "symbolic-ref", "HEAD").stdout.strip(), "refs/heads/main")
+        self.assertEqual((target / ".git" / "index").read_bytes(), index)
+        self.assertEqual((target / "file.txt").read_text(), "one\n")
+        self.assertFalse((target / "side.txt").exists())
+        self.assertIn(f"FAST-FORWARD {target} other branches: side, topic/\\ud55c\\uae00", self.output.getvalue().splitlines())
+
+    def test_without_fetch_all_and_in_dry_run_other_branches_stay(self):
+        self.behind_branches("side")
+        old = self.ref_oid("side")
+        self.assertEqual(self.update(), "unchanged")
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            self.assertEqual(app.clone(replace(self.repo(), fetch_all=True), self.fixture.root, True), "planned")
+        self.assertEqual(self.ref_oid("side"), old)
+        self.assertNotIn("FAST-FORWARD", self.output.getvalue())
+
+    def test_fetch_all_preserves_ahead_and_diverged_branches(self):
+        self.behind_branches("diverged")
+        target = self.fixture.target
+        self.fixture.git(target, "switch", "diverged")
+        self.fixture.git(target, "commit", "--allow-empty", "-m", "local")
+        local = self.ref_oid("HEAD")
+        self.fixture.git(target, "branch", "ahead")
+        self.fixture.git(target, "branch", "--set-upstream-to=origin/main", "ahead")
+        self.fixture.git(target, "switch", "main")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.ref_oid("ahead"), local)
+        self.assertEqual(self.ref_oid("diverged"), local)
+
+    def test_fetch_all_preserves_branch_checked_out_in_linked_worktree(self):
+        self.behind_branches("busy", "free")
+        linked = self.fixture.root / "linked"
+        self.fixture.git(self.fixture.target, "worktree", "add", str(linked), "busy")
+        old = self.ref_oid("busy")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.ref_oid("busy"), old)
+        self.assertEqual(self.ref_oid("free"), self.ref_oid("origin/side"))
+
+    def test_fetch_all_preserves_branch_checked_out_under_another_letter_case(self):
+        self.behind_branches("side")
+        linked = self.fixture.root / "linked"
+        # Where file names ignore case, Git accepts "Side" for "side" and records that spelling in HEAD.
+        added = self.fixture.git(self.fixture.target, "worktree", "add", str(linked), "Side", check=False)
+        if added.returncode:
+            self.skipTest("branch names are case-sensitive here")
+        old = self.ref_oid("side")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.ref_oid("side"), old)
+        self.assertEqual(self.fixture.git(linked, "status", "--porcelain").stdout, "")
+
+    def test_fetch_all_preserves_other_branches_during_target_operation(self):
+        self.behind_branches("side")
+        old = self.ref_oid("side")
+        git_dir = self.fixture.target / ".git"
+        for marker in ("rebase-merge", "MERGE_HEAD"):
+            with self.subTest(marker=marker):
+                (git_dir / marker).mkdir()
+                self.assertEqual(self.update_all(), "skipped")
+                self.assertEqual(self.ref_oid("side"), old)
+                (git_dir / marker).rmdir()
+
+    def test_fetch_all_preserves_branches_during_linked_rebase_even_when_folder_is_missing(self):
+        target = self.fixture.target
+        linked = self.fixture.root / "linked"
+        self.fixture.push_change("two\n")
+        self.fixture.git(target, "fetch")
+        self.fixture.git(target, "worktree", "add", "-b", "side", str(linked), "origin/main")
+        self.fixture.git(target, "branch", "--track", "other", "origin/main")
+        old = self.ref_oid("side")
+        (target / "file.txt").write_text("conflict\n", encoding="utf-8")
+        self.fixture.git(target, "commit", "-am", "conflict")
+        self.assertNotEqual(self.fixture.git(linked, "rebase", "main", check=False).returncode, 0)
+        self.assertIn("detached", self.fixture.git(target, "worktree", "list", "--porcelain").stdout)
+        self.fixture.push_change("three\n")
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                if missing:
+                    shutil.rmtree(linked)
+                self.assertEqual(self.update_all(), "skipped")
+                self.assertNotEqual(self.ref_oid("origin/main"), old)
+                self.assertEqual(self.ref_oid("side"), old)
+                self.assertEqual(self.ref_oid("other"), old)
+
+    def test_fetch_all_from_linked_target_checks_main_bisect_and_checkout(self):
+        self.behind_branches("side")
+        target = self.fixture.target
+        linked = self.fixture.root / "linked"
+        self.fixture.git(target, "worktree", "add", "-b", "linked", str(linked), "origin/main")
+        self.fixture.git(target, "branch", "--set-upstream-to=origin/side", "main")
+        old = self.ref_oid("main")
+        marker = target / ".git" / "BISECT_START"
+        marker.touch()
+        repo = replace(self.repo(), name="linked", fetch_all=True)
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            self.assertEqual(app.clone(repo, self.fixture.root, False), "unchanged")
+            self.assertEqual(self.ref_oid("side"), old)
+            marker.unlink()
+            self.assertEqual(app.clone(repo, self.fixture.root, False), "unchanged")
+        self.assertEqual(self.ref_oid("main"), old)
+        self.assertEqual(self.ref_oid("side"), self.ref_oid("origin/side"))
+
+    def test_fetch_all_fast_forwards_other_branches_despite_local_changes(self):
+        self.behind_branches("side")
+        target = self.fixture.target
+        self.fixture.push_change("two\n")
+        old = self.ref_oid("main")
+        (target / "file.txt").write_text("staged\n", encoding="utf-8")
+        self.fixture.git(target, "add", "file.txt")
+        (target / "file.txt").write_text("edited\n", encoding="utf-8")
+        self.assertEqual(self.update_all(), "skipped")
+        self.assertEqual(self.ref_oid("main"), old)
+        self.assertEqual(self.ref_oid("side"), self.ref_oid("origin/side"))
+        self.assertEqual(self.fixture.git(target, "show", ":file.txt").stdout, "staged\n")
+        self.assertEqual((target / "file.txt").read_text(), "edited\n")
+
+    def test_fetch_all_skips_another_remote_and_missing_upstream(self):
+        self.behind_branches("other", "ambiguous")
+        target = self.fixture.target
+        self.fixture.git(target, "remote", "add", "mirror", str(self.fixture.remote))
+        self.fixture.git(target, "fetch", "mirror")
+        self.fixture.git(target, "branch", "--set-upstream-to=mirror/side", "other")
+        self.fixture.git(target, "config", "--add", "branch.ambiguous.remote", "origin")
+        self.fixture.git(target, "branch", "--no-track", "side")
+        old = self.ref_oid("HEAD")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.ref_oid("other"), old)
+        self.assertEqual(self.ref_oid("ambiguous"), old)
+        self.assertEqual(self.ref_oid("side"), old)
+
+    def test_fetch_all_preserves_symbolic_local_branch(self):
+        self.behind_branches("alias")
+        target = self.fixture.target
+        self.fixture.git(target, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+        old = self.ref_oid("main")
+        self.assertEqual(self.update_all(), "unchanged")
+        self.assertEqual(self.fixture.git(target, "symbolic-ref", "refs/heads/alias").stdout.strip(), "refs/heads/main")
+        self.assertEqual(self.ref_oid("main"), old)
+
+    def test_fetch_all_skips_concurrent_branch_change(self):
+        self.behind_branches("side")
+        self.fixture.push_change("two\n")
+        real = app._git
+
+        def race(target, args, *rest, **kwargs):
+            if args[0] == "update-ref" and "refs/heads/side" in args:
+                self.fixture.git(target, "update-ref", "refs/heads/side", "HEAD")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=race):
+            self.assertEqual(self.update_all(), "updated")
+        self.assertEqual(self.ref_oid("side"), self.fixture.remote_head())
+        self.assertNotIn("FAST-FORWARD", self.output.getvalue())
+
+    def test_fetch_all_branch_failure_names_earlier_moves(self):
+        self.behind_branches("first", "second")
+        old = self.ref_oid("second")
+        real = app._git
+
+        def deny(target, args, *rest, **kwargs):
+            if args[0] == "update-ref" and "refs/heads/second" in args:
+                return subprocess.CompletedProcess(args, 1, "", "permission denied")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=deny):
+            with self.assertRaisesRegex(app.ClonerError, "first"):
+                self.update_all()
+        self.assertEqual(self.ref_oid("first"), self.ref_oid("origin/side"))
+        self.assertEqual(self.ref_oid("second"), old)
+
+    def test_fetch_all_fails_closed_when_worktrees_cannot_be_listed(self):
+        self.behind_branches("side")
+        old = self.ref_oid("side")
+        real = app._git
+
+        def fail(target, args, *rest, **kwargs):
+            if args == ["worktree", "list", "--porcelain"]:
+                raise app.ClonerError("cannot list worktrees")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=fail), self.assertRaisesRegex(app.ClonerError, "worktrees"):
+            self.update_all()
+        self.assertEqual(self.ref_oid("side"), old)
+
+    def test_fetch_all_rechecks_ancestry_and_reports_git_errors(self):
+        self.behind_branches("side")
+        old = self.ref_oid("side")
+        real = app._git
+
+        def comparison(target, args, *rest, **kwargs):
+            if args[:2] == ["merge-base", "--is-ancestor"]:
+                return subprocess.CompletedProcess(args, exit_code, "", "")
+            return real(target, args, *rest, **kwargs)
+
+        with patch.object(app, "_git", side_effect=comparison):
+            exit_code = 1
+            self.assertEqual(self.update_all(), "unchanged")
+            self.assertEqual(self.ref_oid("side"), old)
+            exit_code = 128
+            with self.assertRaisesRegex(app.ClonerError, "128"):
+                self.update_all()
+        self.assertEqual(self.ref_oid("side"), old)
+
     def test_fetch_all_receives_new_branches_and_tags(self):
         self.push_branch("side")
         self.fixture.git(self.fixture.writer, "tag", "v1", "side")

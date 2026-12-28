@@ -550,6 +550,77 @@ def _fetch_all(target: Path, remote: str, hooks_path: Path | None) -> None:
             f"Fetch of all branches failed; the current branch step is unaffected ({exc})") from None
 
 
+def _behind_branches(target: Path, hooks_path: Path | None) -> list[str]:
+    """Local branch refs strictly behind their configured upstream at the last fetch."""
+    heads = _git_required(target, ["for-each-ref", "--format=%(upstream:trackshort) %(refname)", "refs/heads"],
+                          hooks_path)
+    return [line.removeprefix("< ") for line in heads.split("\n") if line.startswith("< refs/heads/")]
+
+
+def _fast_forward_other_branches(
+    target: Path, expected_url: str, remote: str, hooks_path: Path | None,
+) -> list[str]:
+    """Advance only idle local branches that track the remote just fetched."""
+    try:
+        _progress_marker_paths(target, hooks_path)
+    except _SkipUpdate:
+        return []
+    candidates = _behind_branches(target, hooks_path)
+    if not candidates:
+        return []
+
+    # A rebase or bisect can detach HEAD. Check Git's records even for a missing worktree.
+    common = _single_line(_git_required(target, ["rev-parse", "--git-common-dir"], hooks_path))
+    if common is None:
+        raise ClonerError("Git returned an invalid common directory")
+    common_dir = target / common
+    git_dirs = [common_dir]
+    if _present(common_dir / "worktrees"):
+        git_dirs.extend((common_dir / "worktrees").iterdir())
+    if any(_present(directory / marker) for directory in git_dirs
+           for marker in ("rebase-merge", "rebase-apply", "BISECT_START")):
+        return []
+
+    listing = _git_required(target, ["worktree", "list", "--porcelain"], hooks_path)
+    # Where file names ignore case, HEAD can name the branch "side" as "Side"; both are the same ref.
+    checked_out = {line.removeprefix("branch ").casefold() for line in listing.split("\n")
+                   if line.startswith("branch refs/heads/")}
+    moved = []
+    for ref in candidates:
+        if ref.casefold() in checked_out:
+            continue
+        name = _printable(ref.removeprefix("refs/heads/"))
+        try:
+            local_oid = _direct_ref_oid(target, ref, hooks_path)
+            if local_oid is None:
+                continue
+            upstream = _read_upstream(target, ref, expected_url, hooks_path)
+            if upstream.remote != remote:
+                continue
+            tracking_oid = _direct_ref_oid(target, upstream.tracking_ref, hooks_path)
+            if tracking_oid is None or local_oid == tracking_oid:
+                continue
+            ancestry = _git(target, ["merge-base", "--is-ancestor", local_oid, tracking_oid],
+                            hooks_path, read_only=True, check=False)
+            if ancestry.returncode == 1:
+                continue
+            if ancestry.returncode:
+                raise ClonerError(f"Ancestry check failed (exit {ancestry.returncode})")
+            result = _git(target, ["update-ref", "--no-deref", "-m", "repo-cloner: fast-forward",
+                                   ref, tracking_oid, local_oid], hooks_path, check=False)
+            if result.returncode:
+                if _direct_ref_oid(target, ref, hooks_path) != local_oid:
+                    continue
+                raise ClonerError(f"Branch update failed (exit {result.returncode})")
+        except _SkipUpdate:
+            continue
+        except ClonerError as exc:
+            earlier = f"; already fast-forwarded: {', '.join(moved)}" if moved else ""
+            raise ClonerError(f"Cannot fast-forward {name}: {exc}{earlier}") from None
+        moved.append(name)
+    return moved
+
+
 def _snapshot(target: Path, expected_url: str, hooks_path: Path,
               allow_untracked: bool = False) -> _UpdateSnapshot:
     target_abs = Path(os.path.abspath(os.fspath(target)))
@@ -760,12 +831,15 @@ def _update_existing(repo: Repository, target: Path) -> str:
         except BaseException as exc:
             operation_error = exc
         if operation_error is None and repo.fetch_all:
-            # A separate step after the checked update; it never touches the worktree or local branches.
+            # Refresh the remote and advance idle branches even if the current branch was skipped.
             try:
                 # Verified again here: the checked step may have ended because the remote changed.
                 remote = _upstream_remote(target, repo.url, hooks_path)
                 if remote is not None:
                     _fetch_all(target, remote, hooks_path)
+                    names = _fast_forward_other_branches(target, repo.url, remote, hooks_path)
+                    if names:
+                        print(f"FAST-FORWARD {target} other branches: {', '.join(names)}")
             except BaseException as exc:
                 operation_error = exc
     finally:
@@ -1095,6 +1169,16 @@ def _printable(name: str) -> str:
     return cleaned.encode("ascii", "backslashreplace").decode("ascii")
 
 
+def _branch_summary(names: list[str]) -> str:
+    return ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _behind_note(target: Path, current_ref: str) -> str:
+    names = [_printable(ref.removeprefix("refs/heads/")) for ref in _behind_branches(target, None)
+             if ref != current_ref]
+    return f"; {len(names)} other branch(es) behind upstream: {_branch_summary(names)}" if names else ""
+
+
 def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]:
     """Work that exists only on this PC: unpushed commits on other branches, and stashes.
 
@@ -1114,9 +1198,8 @@ def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]
             for oid, _, ref in (line.partition(" ") for line in heads.splitlines())
             if ref and _count(target, ["rev-list", "--count", oid, *exclude])
         ]
-        shown = ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
         where = "other branches" if exclude_head else "local branches"
-        notes.append(f"{unpushed} unpushed commit(s) on {where}: {shown}")
+        notes.append(f"{unpushed} unpushed commit(s) on {where}: {_branch_summary(names)}")
     if _git_optional(target, ["rev-parse", "-q", "--verify", "refs/stash"], None,
                      expected_exit_codes=(1,)) is not None:
         stashes = _count(target, ["rev-list", "--walk-reflogs", "--count", "refs/stash"])
@@ -1230,12 +1313,13 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
                 notes.append("submodules not initialized; batch will initialize them")
         if _uses_lfs(target) and not _lfs_installed():
             notes.append(_LFS_WARNING)
+        behind = _behind_note(target, snapshot.branch_ref)
     except ClonerError as exc:
         return "error", str(exc), None
     if notes:
         state = "warn" if state == "ok" else state
         detail = "; ".join([detail, *notes])
-    return state, detail, counts
+    return state, detail + behind, counts
 
 
 def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
@@ -1243,7 +1327,7 @@ def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
     tracking = None
     try:
         try:
-            _current_branch(target, None)
+            branch_ref = _current_branch(target, None)
             # An unborn branch has a symbolic HEAD but no commit to compare.
             head = _git(target, ["rev-parse", "-q", "--verify", "HEAD"], read_only=True, check=False)
             if head.returncode:
@@ -1254,11 +1338,13 @@ def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
         except _SkipUpdate as exc:
             state, detail = "skip", str(exc)
             notes, _ = _local_only_work(target, exclude_head=False)
+            behind = ""
         else:
             upstream = _git(target, ["rev-parse", "-q", "--verify", "@{upstream}"], read_only=True, check=False)
             if upstream.returncode == 0:
                 tracking = _git_stdout(upstream).strip()
             state, detail, notes = _branch_status(target, _git_stdout(head).strip(), tracking, "no upstream")
+            behind = _behind_note(target, branch_ref)
         counts = _local_work_counts(target, tracking)
         linked, counts["dirtyWorktrees"] = _worktree_notes(target, set())
     except ClonerError as exc:
@@ -1266,7 +1352,7 @@ def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
     if notes or linked:
         state = "warn" if state == "ok" else state
         detail = "; ".join([detail, *notes, *linked])
-    return state, detail, counts
+    return state, detail + behind, counts
 
 
 _FETCH_FAILURE_NOTE = "fetch failed ({}); comparison uses the last fetch"

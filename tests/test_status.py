@@ -79,6 +79,7 @@ class StatusTests(GitTestCase):
         self.assertEqual(code, 1)
         self.assertIn("BEHIND", self.line(output, "target"))
         self.assertIn("1 commit(s) behind", output)
+        self.assertNotIn("other branch(es) behind", output)
 
         (self.target / "local.txt").write_text("x", encoding="utf-8")
         self.fixture.git(self.target, "add", "local.txt")
@@ -113,6 +114,25 @@ class StatusTests(GitTestCase):
         code, output = self.status()
         self.assertEqual(code, 0)
         self.assertTrue(self.line(output, "target").startswith("OK "))
+
+    def test_other_branches_behind_are_informational_online_and_offline(self):
+        for name in ("a1", "a2", "a3", "a4", "a5"):
+            self.fixture.git(self.target, "branch", "--track", name, "origin/main")
+        self.fixture.push_change("two\n")
+        self.fixture.git(self.target, "fetch")
+        self.fixture.git(self.target, "merge", "--ff-only", "origin/main")
+        config = self.fixture.root / "status.json"
+        config.write_text(json.dumps({"destination": str(self.dest), "sources": [self.team_source()]}),
+                          encoding="utf-8")
+        for offline in (False, True):
+            with self.subTest(offline=offline):
+                report = io.StringIO()
+                code, _ = self.run_quiet(app.run, config, status=True, offline=offline, json_out=report)
+                self.assertEqual(code, 0)
+                entry, = json.loads(report.getvalue())["entries"]
+                self.assertEqual(entry["state"], "ok")
+                self.assertEqual(entry["detail"], "up to date; 5 other branch(es) behind upstream: a1, a2, a3, +2 more")
+                self.assertEqual(set(entry), {"name", "path", "state", "detail", "localWork"})
 
     def test_current_branch_commits_are_not_counted_twice(self):
         self.commit("local")
@@ -732,6 +752,18 @@ class StatusTests(GitTestCase):
         self.push_branch("side2")
         self.fetch_status(fetch=False, fetchAll=True)
         self.assertEqual(self.tracking("side2"), "")
+
+    def test_fetch_with_fetch_all_notes_but_never_moves_other_branches(self):
+        old = self.head()
+        self.fixture.git(self.fixture.writer, "push", "origin", "main:refs/heads/side")
+        self.fixture.git(self.target, "fetch")
+        self.fixture.git(self.target, "branch", "--track", "side", "origin/side")
+        self.push_branch("side")
+        code, output = self.fetch_status(fetchAll=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.fixture.git(self.target, "rev-parse", "side").stdout.strip(), old)
+        self.assertNotEqual(self.fixture.git(self.target, "rev-parse", "origin/side").stdout.strip(), old)
+        self.assertIn("1 other branch(es) behind upstream: side", self.line(output, "target"))
 
     def test_fetch_with_fetch_all_also_refreshes_a_repository_with_local_changes(self):
         scratch = self.target / "scratch.txt"
