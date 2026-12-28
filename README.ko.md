@@ -74,7 +74,7 @@ repo-cloner --help
 PC마다 저장소를 clone하지 않고 같은 버전을 설치하려면 [pipx](https://pipx.pypa.io/)에 릴리스 태그를 지정합니다.
 
 ```bash
-pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.8.0"
+pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.0"
 repo-cloner --version
 # 새 버전으로 바꿀 때: 원하는 태그로 다시 설치
 pipx install --force "git+https://github.com/park-gwimong/repo-cloner.git@vX.Y.Z"
@@ -223,7 +223,7 @@ batch 파일은 `"credentials": "./repositories.json"`으로 인증 파일을 �
 
 ### 토큰을 파일에 두지 않기
 
-인증 파일이나 source에 `token` 대신, 토큰이 이미 보관된 곳을 적을 수 있습니다(0.8.0 다음 버전부터).
+인증 파일이나 source에 `token` 대신, 토큰이 이미 보관된 곳을 적을 수 있습니다(0.9.0부터).
 
 ```json
 {"tokenFrom": "gh"}

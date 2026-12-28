@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+## [0.9.0] - 2026-12-28
+
 ### 추가
 
 - `"fetchAll": true`이면 batch가 어느 worktree에도 체크아웃되지 않고 같은 원격의 upstream보다 뒤처진 로컬 브랜치도 fast-forward합니다. `--status`는 다른 브랜치가 뒤처졌다는 안내만 덧붙이며, 상태와 로컬 브랜치는 바꾸지 않습니다.

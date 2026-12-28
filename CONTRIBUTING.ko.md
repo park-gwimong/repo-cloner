@@ -72,7 +72,7 @@ PyPI 패키지 이름은 `project-repo-cloner`입니다(`repo-cloner`는 다른 
 
 1. PyPI에서 이 저장소를 trusted publisher로 등록합니다(workflow `publish.yml`, environment `pypi`). 프로젝트가 아직 없으면 "pending publisher"로 등록합니다.
 2. GitHub 저장소 설정에 environment `pypi`를 만듭니다(필요하면 승인자 지정).
-3. 태그를 push한 뒤 Actions의 `publish`를 실행하고 태그(예: `v0.8.0`)를 입력합니다. 태그와 `__version__` 확인, 전체 테스트, 빌드, `twine check` 후 업로드합니다.
+3. 태그를 push한 뒤 Actions의 `publish`를 실행하고 태그(예: `v0.9.0`)를 입력합니다. 태그와 `__version__` 확인, 전체 테스트, 빌드, `twine check` 후 업로드합니다.
 
 로컬 확인: `python -m pip install build twine && python -m build && python -m twine check dist/*`
 
