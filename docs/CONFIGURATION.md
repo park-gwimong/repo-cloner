@@ -108,7 +108,7 @@ include 이름의 `*`, `?`, `[`는 glob이 아닌 문자로 처리되도록 `[*]
 
 ### 토큰을 파일에 두지 않기 (`tokenFrom`)
 
-0.8.0 다음 버전부터, `token`을 적는 자리(인증 파일, 표준 입력 JSON, source)에 `token` 대신 `tokenFrom`을 적으면 실행할 때 그곳에서 토큰을 읽습니다.
+0.9.0부터, `token`을 적는 자리(인증 파일, 표준 입력 JSON, source)에 `token` 대신 `tokenFrom`을 적으면 실행할 때 그곳에서 토큰을 읽습니다.
 파일에 비밀 값이 남지 않으므로 batch 파일과 인증 파일을 그대로 dotfiles에 둘 수 있습니다.
 
 ```json

@@ -74,7 +74,7 @@ repo-cloner --help
 To install the same version on several machines without cloning, use [pipx](https://pipx.pypa.io/) with a release tag:
 
 ```bash
-pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.8.0"
+pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.0"
 repo-cloner --version
 ```
 
@@ -213,7 +213,7 @@ A batch file can point at a credentials file with `"credentials": "./repositorie
 
 ### Keeping the token out of files
 
-Instead of `token`, a credentials file or a source can say where the token is already kept (after 0.8.0):
+Instead of `token`, a credentials file or a source can say where the token is already kept (since 0.9.0):
 
 ```json
 {"tokenFrom": "gh"}

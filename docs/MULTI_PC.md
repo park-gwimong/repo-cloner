@@ -39,7 +39,7 @@ batch 파일 기본 이름은 Git 제외 대상입니다. 공유용 저장소에
 새 PC의 개발 환경을 dotfiles 저장소(chezmoi 등)로 맞추고 있다면, repo-cloner를 그 마지막 단계로 쓸 수 있습니다.
 dotfiles에는 **토큰 없는** batch 설정만 둡니다.
 
-0.8.0 다음 버전부터는 source에 `"tokenFrom": "gh"`(GitHub CLI) 또는 `"tokenFrom": "git-credential"`(Git credential helper)을 적어 두면 실행할 때 그곳에서 토큰을 읽습니다([설정](CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom)).
+0.9.0부터는 source에 `"tokenFrom": "gh"`(GitHub CLI) 또는 `"tokenFrom": "git-credential"`(Git credential helper)을 적어 두면 실행할 때 그곳에서 토큰을 읽습니다([설정](CONFIGURATION.md#토큰을-파일에-두지-않기-tokenfrom)).
 이 경우 실행 스크립트가 토큰을 다룰 필요가 없어 아래 3번은 `python -m repo_cloner --batch --config <파일>` 한 줄이면 됩니다.
 
 그 전 버전이거나 토큰을 다른 방법으로 구해야 하면, 실행할 때만 토큰을 넣은 임시 파일을 만들어 넘깁니다.
@@ -48,7 +48,7 @@ dotfiles에는 **토큰 없는** batch 설정만 둡니다.
 1. dotfiles의 설치 단계에서 repo-cloner를 설치합니다.
 
    ```bash
-   python -m pip install "git+https://github.com/park-gwimong/repo-cloner.git@v0.8.0"
+   python -m pip install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.0"
    ```
 
    버전 태그를 지정하면 모든 PC가 같은 버전을 설치합니다.
