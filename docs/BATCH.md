@@ -302,9 +302,12 @@ Git이 실행 계정의 PATH에 있어야 하며 그 계정의 SSH 키·Git Cred
 ## 재실행과 제한
 
 같은 설정으로 다시 실행하면 기존 경로를 검사합니다. clone을 무조건 덮어쓰거나 로컬 변경을 버리지 않습니다.
-현재 브랜치와 원격 URL·upstream·작업 트리 상태가 안전할 때만 fast-forward합니다.
+현재 브랜치는 원격 URL과 upstream, 작업 트리 상태를 확인한 뒤 안전할 때만 fast-forward합니다.
 진행 중 Git 작업, 로컬 수정, untracked 파일, 원격 URL 차이는 건너뛰는 사유입니다.
-현재 브랜치 외의 원격 브랜치·태그 정보는 받지 않으며 `"fetchAll": true`로 켤 수 있습니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+기본값에서는 현재 브랜치의 upstream만 받습니다. `"fetchAll": true`이면 다른 원격 브랜치와 새 태그도 받고,
+어느 worktree에도 체크아웃되지 않은 로컬 브랜치가 같은 원격의 upstream보다 뒤처졌으면 fast-forward합니다([설정](CONFIGURATION.md#모든-브랜치태그-정보-받기-fetchall)).
+로컬 변경으로 현재 브랜치를 건너뛰어도 다른 브랜치는 갱신할 수 있습니다. 갱신한 이름은 `FAST-FORWARD <경로> other branches: ...` 줄에 표시하며,
+저장소 집계는 현재 브랜치의 결과를 따릅니다. 추가 단계에서 오류가 나면 `failed`로 집계합니다.
 `stash`, `reset`, `clean`, `rebase`를 실행하지 않습니다. 서브모듈은 기본적으로 초기화하지 않으며 `"submodules": true`로 켤 수 있습니다([설정](CONFIGURATION.md#서브모듈과-git-lfs)).
 실행 전후 상태 비교는 `python repo_cloner.py --status --config batch.json`을 사용하세요. `--fetch`를 더하면 원격의 최신 커밋까지 비교하고 `--json`은 결과를 JSON으로 출력합니다([상태 점검](STATUS.md)).
 

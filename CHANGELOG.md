@@ -7,6 +7,7 @@
 
 ### 추가
 
+- `"fetchAll": true`이면 batch가 어느 worktree에도 체크아웃되지 않고 같은 원격의 upstream보다 뒤처진 로컬 브랜치도 fast-forward합니다. `--status`는 다른 브랜치가 뒤처졌다는 안내만 덧붙이며, 상태와 로컬 브랜치는 바꾸지 않습니다.
 - `--status --fetch`에도 `jobs`를 적용해 여러 저장소를 동시에 fetch할 수 있습니다. 결과는 설정 순서대로 표시합니다.
 - `--status --offline`으로 네트워크와 인증 정보 없이 로컬 작업과 마지막 fetch 기준의 차이를 점검합니다. `jobs`로 여러 저장소를 동시에 점검할 수 있습니다. `MISSING`·`EXTRA`와 원격 URL 불일치는 확인하지 않습니다. `--status --json`에는 오프라인 점검 여부를 나타내는 `offline` 필드가 추가됩니다.
 - `--status --json`이 설정 저장소별로 push하지 않은 커밋 수(현재 브랜치와 다른 브랜치 구분), 변경된 파일 수, stash 수, 커밋하지 않은 변경이 있는 linked worktree 수를 `localWork`에 표시합니다. 로컬 변경으로 `SKIP`된 저장소도 포함합니다.
