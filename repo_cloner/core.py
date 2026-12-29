@@ -2408,9 +2408,13 @@ def run(config_path: Path, dry_run: bool = False, destination: Path | None = Non
         action = "UPDATE?" if target.is_dir() else "CLONE"
         if target.is_symlink() or _is_reparse_point(target) or (target.exists() and not target.is_dir()):
             action = "SKIP"
-        elif dry_run and action == "UPDATE?" and _update_blocker(repo, target)[1] is not None:
+        elif dry_run and action == "UPDATE?":
             # Dry-run can afford the local checks; the reason follows on the repository's own line.
-            action = "SKIP"
+            try:
+                if _update_blocker(repo, target)[1] is not None:
+                    action = "SKIP"
+            except ClonerError:
+                action = "FAIL"
         print(f"{index} | {label}/{repo.name} | {action} | {target}", flush=True)
         preview.append(f"{action} | {label}/{repo.name} -> {target}")
     print("UPDATE? = local checks passed; the remote is checked during execution" if dry_run

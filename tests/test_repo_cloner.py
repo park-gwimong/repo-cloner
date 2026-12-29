@@ -1488,6 +1488,24 @@ class ExistingUpdateTests(unittest.TestCase):
                 self.assertIn("skipped=0 planned=0 failed=1", output)
                 self.assertIn(f"{copy}=1", output)
 
+    def test_batch_dry_run_with_an_unreadable_head_exits_1_and_continues(self):
+        copy = self.fixture.root / "copy"
+        self.fixture.git(self.fixture.root, "clone", str(self.fixture.remote), str(copy))
+        self.fixture.lose_head_commit(self.fixture.target)
+        source = self.fixture.root.name
+        config = self.fixture.root / "batch.json"
+        config.write_text(json.dumps({"destination": str(self.fixture.root.parent), "sources": [{
+            "name": source, "provider": "git",
+            "repositories": [{"name": name, "url": str(self.fixture.remote)} for name in ("target", "copy")],
+        }]}), encoding="utf-8")
+        with patch.object(app, "_remote_identity", side_effect=self.local_identity):
+            self.assertEqual(app.run(config, dry_run=True), 1)
+        output = self.output.getvalue()
+        self.assertIn(f"1 | {source}/target | FAIL | {self.fixture.target}", output)
+        self.assertIn(f"2 | {source}/copy | UPDATE? | {copy}", output)
+        self.assertIn(f"FAIL  {source}/target | HEAD names a commit that cannot be read | ", output)
+        self.assertIn("skipped=0 planned=1 failed=1", output)
+
     def test_non_git_directory_is_skipped_without_git_or_temp(self):
         target = self.fixture.root / "empty"
         target.mkdir()
