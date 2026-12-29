@@ -4,6 +4,8 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
+import subprocess
 import threading
 import unittest
 from unittest.mock import patch
@@ -32,6 +34,52 @@ class GitTestCase(unittest.TestCase):
         with redirect_stdout(output), redirect_stderr(output):
             result = func(*args, **kwargs)
         return result, output.getvalue()
+
+    def git_commands(self):
+        """Record every Git command the tool runs while the returned patch is active."""
+        commands = []
+        real = app._run_git_process
+
+        def spy(command, **kwargs):
+            commands.append(command)
+            return real(command, **kwargs)
+        return commands, patch.object(app, "_run_git_process", side_effect=spy)
+
+    def assert_queries_once(self, commands):
+        args = [cmd[cmd.index("--no-optional-locks") + 1:] for cmd in commands]
+        self.assertEqual(args.count(["rev-parse", "--show-toplevel"]), 1)
+        self.assertEqual(sum("--left-right" in cmd for cmd in args), 1)
+        self.assertFalse(any(cmd[:4] == ["rev-list", "--count", "HEAD", "--not"] for cmd in args))
+        self.assertEqual(args.count(["rev-list", "--count", "--branches", "--not", "--remotes", "HEAD"]), 1)
+        self.assertEqual([cmd for cmd in args if "refs/stash" in cmd or cmd[0] == "stash"],
+                         [["rev-parse", "-q", "--verify", "refs/stash"]])
+
+    def fail_git(self, args, code=128, stderr=""):
+        real = app._run_git_process
+
+        def run(command, **kwargs):
+            if command[-len(args):] != args:
+                return real(command, **kwargs)
+            result = subprocess.CompletedProcess(command, code, "", stderr)
+            if kwargs["check"]:
+                result.check_returncode()
+            return result
+        return patch.object(app, "_run_git_process", side_effect=run)
+
+    def lose_head_commit(self):
+        # Remove only a new loose object: the clone may share older objects with the remote.
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "local only")
+        oid = self.fixture.git(self.target, "rev-parse", "HEAD").stdout.strip()
+        obj = self.target / ".git" / "objects" / oid[:2] / oid[2:]
+        obj.chmod(stat.S_IREAD | stat.S_IWRITE)
+        obj.unlink()
+        return oid
+
+    def create_unreadable_heads(self):
+        oid = self.lose_head_commit()
+        self.fixture.git(self.team, "clone", str(self.fixture.remote), "bad-ref")
+        ref = self.team / "bad-ref" / ".git" / "refs" / "heads" / "main"
+        ref.write_text("a" * len(oid) + "\n", encoding="ascii")
 
 
 class StatusTests(GitTestCase):
@@ -71,6 +119,12 @@ class StatusTests(GitTestCase):
         self.assertIn("In sync", output)
         self.assertEqual(self.head(), head)
         self.assertFalse(fetch_head.exists())
+
+    def test_clean_repository_reuses_branch_stash_and_root_checks(self):
+        commands, spying = self.git_commands()
+        with spying:
+            self.assertEqual(self.json_report()[0], 0)
+        self.assert_queries_once(commands)
 
     def test_behind_ahead_and_diverged_use_the_last_fetch(self):
         self.fixture.push_change("two\n")
@@ -187,7 +241,7 @@ class StatusTests(GitTestCase):
         lines = packed.read_bytes().splitlines() if packed.exists() else []
         lines = [line for line in lines if not line.startswith(b"#")]  # drop the "sorted" header
         packed.write_bytes(b"\n".join([*lines, oid.encode() + b" refs/heads/bad\xffname", b""]))
-        notes, _ = app._local_only_work(self.target, exclude_head=True)
+        notes, _ = app._local_only_work(self.target, ahead=0)
         text = "; ".join(notes)
         text.encode("ascii")  # nothing a narrow console codec could fail on
         self.assertIn("esc?x", text)
@@ -234,10 +288,58 @@ class StatusTests(GitTestCase):
 
     def test_skip_reasons_match_update_checks(self):
         (self.target / "file.txt").write_text("edited\n", encoding="utf-8")
-        code, output = self.status()
+        commands, spying = self.git_commands()
+        with spying:
+            code, output = self.status()
         self.assertEqual(code, 1)
         self.assertIn("SKIP", self.line(output, "target"))
         self.assertIn("local changes", output)
+        self.assertFalse(any(cmd[-4:] == ["rev-parse", "-q", "--verify", "HEAD"] for cmd in commands))
+
+    def test_skip_after_the_head_check_keeps_the_counts(self):
+        self.fixture.git(self.target, "branch", "--unset-upstream")
+        for changed, reason in ((0, "missing or ambiguous upstream configuration"),
+                                (1, "working tree or index has local changes")):
+            if changed:
+                (self.target / "draft.txt").touch()
+            with self.subTest(reason=reason):
+                entry, = self.json_entries()
+                self.assertEqual(entry["state"], "skip")
+                self.assertEqual(entry["detail"], f"{reason}; batch will skip it")
+                self.assertEqual(entry["localWork"]["unpushedCommits"], 0)
+                self.assertEqual(entry["localWork"]["changedFiles"], changed)
+
+    def test_unreadable_head_commits_are_errors(self):
+        self.create_unreadable_heads()
+        code, entries = self.json_report("bad-ref")
+        self.assertEqual(code, 1)
+        self.assertEqual([e["name"] for e in entries], ["team/target", "team/bad-ref"])
+        for entry in entries:
+            with self.subTest(name=entry["name"]):
+                self.assertEqual(entry["state"], "error")
+                self.assertEqual(entry["detail"], "HEAD names a commit that cannot be read")
+                self.assertNotIn("localWork", entry)
+
+    def test_unreadable_detached_head_is_an_error(self):
+        self.fixture.git(self.target, "switch", "--detach")
+        self.lose_head_commit()
+        code, (entry,) = self.json_report()
+        self.assertEqual(code, 1)
+        self.assertEqual((entry["state"], entry["detail"]), ("error", "HEAD names a commit that cannot be read"))
+        self.assertNotIn("localWork", entry)
+
+    def test_unborn_head_is_skipped_unless_the_head_check_fails(self):
+        self.fixture.git(self.target, "switch", "--orphan", "unborn")
+        code, (entry,) = self.json_report()
+        self.assertEqual(code, 1)
+        self.assertEqual(entry["state"], "skip")
+        self.assertEqual(entry["detail"], "HEAD has no commit; batch will skip it")
+        self.assertEqual(entry["localWork"]["unpushedCommits"], 0)
+        with self.fail_git(["rev-parse", "-q", "--verify", "HEAD"]):
+            entry, = self.json_entries()
+        self.assertEqual(entry["state"], "error")
+        self.assertEqual(entry["detail"], "Git command failed (exit 128)")
+        self.assertNotIn("localWork", entry)
 
     def test_missing_extra_and_partial_entries(self):
         self.fixture.git(self.team, "init", str(self.team / "stray"))
@@ -407,16 +509,6 @@ class StatusTests(GitTestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.fixture.git(path.parent, "clone", "--branch", "main", str(remote), str(path))
         return path
-
-    def git_commands(self):
-        """Record every Git command the tool runs while the returned patch is active."""
-        commands = []
-        real = app._run_git_process
-
-        def spy(command, **kwargs):
-            commands.append(command)
-            return real(command, **kwargs)
-        return commands, patch.object(app, "_run_git_process", side_effect=spy)
 
     MISSING_HINT = "shares history with team/new-name, which is not cloned yet (old name?)"
 
@@ -812,14 +904,44 @@ class StatusTests(GitTestCase):
         self.assertEqual(states["team/side"]["state"], "extra")
         self.assertNotIn("localWork", states["team/side"])
 
-    def json_entries(self, *other_names):
-        source = self.team_source()
+    def json_report(self, *other_names, **settings):
+        source = self.team_source(**settings)
         source["repositories"] += [{"name": name, "url": str(self.fixture.remote)} for name in other_names]
         config = self.fixture.root / "status.json"
         config.write_text(json.dumps({"destination": str(self.dest), "sources": [source]}), encoding="utf-8")
         report = io.StringIO()
-        self.run_quiet(app.run, config, status=True, json_out=report)
-        return json.loads(report.getvalue())["entries"]
+        code, _ = self.run_quiet(app.run, config, status=True, json_out=report)
+        return code, json.loads(report.getvalue())["entries"]
+
+    def json_entries(self, *other_names):
+        return self.json_report(*other_names)[1]
+
+    def test_changed_file_count_failure_keeps_state_detail_and_exit_code(self):
+        for untracked in (False, True):
+            with self.subTest(untracked=untracked):
+                if untracked:
+                    (self.target / "draft.txt").touch()
+                code, (entry,) = self.json_report(allowUntracked=untracked)
+                self.assertEqual(code, int(untracked))
+                self.assertEqual(entry["state"], "warn" if untracked else "ok")
+                self.assertEqual(entry.pop("localWork")["changedFiles"], int(untracked))
+                with self.fail_git(["status", "--porcelain=v1", "-z", "--untracked-files=normal"]):
+                    self.assertEqual(self.json_report(allowUntracked=untracked), (code, [entry]))
+
+    def test_failed_status_note_queries_are_errors(self):
+        for args, settings in (
+            (["rev-list", "--count", "--branches", "--not", "--remotes", "HEAD"], {}),
+            (["rev-parse", "-q", "--verify", "refs/stash"], {}),
+            (["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"],
+             {"allowUntracked": True}),
+            (["submodule", "status", "--recursive"], {"submodules": True}),
+        ):
+            with self.subTest(args=args), self.fail_git(args):
+                code, (entry,) = self.json_report(**settings)
+                self.assertEqual(code, 1)
+                self.assertEqual(entry["state"], "error")
+                self.assertEqual(entry["detail"], "Git command failed (exit 128)")
+                self.assertNotIn("localWork", entry)
 
     def test_json_reports_local_work_counts(self):
         self.commit("local")
@@ -933,6 +1055,63 @@ class OfflineStatusTests(GitTestCase):
         code, _ = self.run_quiet(app.run, self.config, status=True, offline=True, json_out=buf)
         return code, json.loads(buf.getvalue())
 
+    def assert_work(self, state, detail, *, unpushed=0, other=0, changed=0, stashes=0):
+        code, doc = self.report()
+        self.assertEqual(code, 0 if state == "ok" else 1)
+        entry, = doc["entries"]
+        self.assertEqual((entry["state"], entry["detail"]), (state, detail))
+        self.assertEqual(entry["localWork"], {"unpushedCommits": unpushed, "otherBranchCommits": other,
+                                              "changedFiles": changed, "stashes": stashes, "dirtyWorktrees": 0})
+
+    def test_offline_clean_repository_queries_each_value_once(self):
+        commands, spying = self.git_commands()
+        with spying:
+            self.assert_work("ok", "up to date")
+        self.assertLessEqual(len(commands), 12)
+        self.assertEqual(sum("status" in cmd for cmd in commands), 1)
+        self.assert_queries_once(commands)
+
+    def test_offline_early_skip_does_not_report_parent_worktrees(self):
+        linked = self.fixture.root / "linked"
+        self.fixture.git(self.target, "worktree", "add", str(linked))
+        (linked / "draft").touch()
+        folder = self.target / "nested"
+        folder.mkdir()
+        state, detail, counts = app._inspect_offline(folder)
+        self.assertEqual((state, detail), ("skip", "directory is not a Git worktree"))
+        self.assertEqual(counts["dirtyWorktrees"], 0)
+
+    def test_offline_branch_counts_with_and_without_upstream(self):
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "main")
+        self.assert_work("ahead", "1 local commit(s) not pushed", unpushed=1)
+        self.fixture.git(self.target, "switch", "-c", "feature")
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "feature")
+        self.fixture.git(self.target, "switch", "main")
+        self.assert_work("ahead", "1 local commit(s) not pushed; 1 unpushed commit(s) on other branches: feature",
+                         unpushed=1, other=1)
+        self.fixture.git(self.target, "branch", "--unset-upstream")
+        all_branches = "2 unpushed commit(s) on local branches: feature, main"
+        self.assert_work("ahead", f"no upstream; {all_branches}", unpushed=1, other=1)
+        self.fixture.git(self.target, "mv", "file.txt", "renamed.txt")
+        (self.target / "draft.txt").touch()
+        self.assert_work("skip", f"local changes; batch will skip it; {all_branches}",
+                         unpushed=1, other=1, changed=2)
+
+    def test_offline_detached_and_unborn_branch_counts(self):
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "on main")
+        self.fixture.git(self.target, "switch", "--detach", "origin/main")
+        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "detached")
+        detail = "HEAD is detached or unborn; 1 unpushed commit(s) on local branches: main"
+        self.assert_work("skip", detail, unpushed=1, other=1)
+        self.fixture.git(self.target, "switch", "--orphan", "unborn")
+        self.assert_work("skip", detail, other=1)
+
+    def test_offline_stash_counts_and_notes(self):
+        for count, note in ((1, "1 stash entry exists only on this PC"), (2, "2 stash entries exist only on this PC")):
+            (self.target / "file.txt").write_text(f"edit {count}\n", encoding="utf-8")
+            self.fixture.git(self.target, "stash")
+            self.assert_work("warn", f"up to date; {note}", stashes=count)
+
     def test_offline_reports_local_work_without_listing(self):
         self.fixture.git(self.target, "commit", "--allow-empty", "-m", "local")
         with patch.object(app, "repositories", side_effect=AssertionError("network")), \
@@ -983,6 +1162,44 @@ class OfflineStatusTests(GitTestCase):
         self.assertEqual(doc["entries"], [])
         self.assertFalse(missing.exists())
 
+    def test_offline_sequential_inspections_keep_order_and_isolate_errors(self):
+        for name in ("zulu", "alpha"):
+            self.fixture.git(self.team, "clone", str(self.fixture.remote), name)
+        inspect = app._inspect_offline
+
+        def inspect_one(target):
+            if target == self.target:
+                raise OSError("cannot inspect target")
+            return inspect(target)
+
+        with patch.object(app, "_inspect_offline", side_effect=inspect_one), \
+                patch.object(app, "ThreadPoolExecutor", side_effect=AssertionError("unexpected thread pool")):
+            code, doc = self.report(jobs=1)
+        self.assertEqual(code, 1)
+        self.assertEqual([(entry["name"], entry["state"]) for entry in doc["entries"]],
+                         [("team/alpha", "ok"), ("team/target", "error"), ("team/zulu", "ok")])
+        self.assertEqual(doc["entries"][1]["detail"], "cannot inspect target")
+        self.assertNotIn("localWork", doc["entries"][1])
+
+    def test_offline_single_repository_inspection_error(self):
+        for jobs in (1, 3):
+            with self.subTest(jobs=jobs), patch.object(app, "_inspect_offline", side_effect=OSError("broken")), \
+                    patch.object(app, "ThreadPoolExecutor", side_effect=AssertionError("unexpected thread pool")):
+                code, doc = self.report(jobs=jobs)
+                self.assertEqual(code, 1)
+                self.assertEqual(doc["summary"]["error"], 1)
+                self.assertEqual(doc["entries"], [{"name": "team/target", "path": str(self.target),
+                                                   "state": "error", "detail": "broken"}])
+
+    def test_offline_sequential_prints_before_interrupt(self):
+        self.fixture.git(self.team, "clone", str(self.fixture.remote), "zulu")
+        self.write_config()
+        output = io.StringIO()
+        with patch.object(app, "_inspect_offline", side_effect=[OSError("broken"), KeyboardInterrupt]), \
+                redirect_stdout(output), self.assertRaises(KeyboardInterrupt):
+            app.run(self.config, status=True, offline=True)
+        self.assertIn(f"ERROR    team/target | broken | {self.target}", output.getvalue())
+
     def test_offline_parallel_inspections_keep_order_and_isolate_errors(self):
         for name in ("zulu", "alpha"):
             self.fixture.git(self.team, "clone", str(self.fixture.remote), name)
@@ -1009,6 +1226,26 @@ class OfflineStatusTests(GitTestCase):
             self.assertEqual(call.kwargs["env"]["GIT_ALLOW_PROTOCOL"], "")
             self.assertEqual(call.kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
             self.assertEqual(call.kwargs["stdin"], app.subprocess.DEVNULL)
+
+    def test_offline_unreadable_head_commits_are_errors(self):
+        self.create_unreadable_heads()
+        code, doc = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual([e["name"] for e in doc["entries"]], ["team/bad-ref", "team/target"])
+        for entry in doc["entries"]:
+            with self.subTest(name=entry["name"]):
+                self.assertEqual(entry["state"], "error")
+                self.assertNotIn("localWork", entry)
+
+    def test_offline_failed_head_check_is_an_error(self):
+        for code, stderr in ((128, ""), (1, "permission denied")):
+            with self.subTest(code=code), self.fail_git(["rev-parse", "-q", "--verify", "HEAD"], code, stderr):
+                result, doc = self.report()
+                self.assertEqual(result, 1)
+                entry, = doc["entries"]
+                self.assertEqual(entry["state"], "error")
+                self.assertEqual(entry["detail"], f"Git command failed (exit {code})")
+                self.assertNotIn("localWork", entry)
 
     def test_offline_detached_unborn_and_rebase_in_progress_are_skip(self):
         self.fixture.git(self.target, "switch", "--detach")

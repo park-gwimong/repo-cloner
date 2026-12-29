@@ -1179,14 +1179,28 @@ def _behind_note(target: Path, current_ref: str) -> str:
     return f"; {len(names)} other branch(es) behind upstream: {_branch_summary(names)}" if names else ""
 
 
-def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]:
-    """Work that exists only on this PC: unpushed commits on other branches, and stashes.
+@dataclass(frozen=True)
+class _WorkCounts:
+    """Counts needed for the status and its notes.
 
-    Returns (detail notes, whether other branches hold unpushed commits). Commits
-    reachable from HEAD are excluded when exclude_head is set, because the
-    ahead/behind check already reports them.
+    With no tracking comparison, ahead is unknown and branch_commits covers all local branches.
     """
+    ahead: int | None
+    branch_commits: int
+    stashes: int
+
+
+def _stash_count(target: Path) -> int | None:
+    if _git_optional(target, ["rev-parse", "-q", "--verify", "refs/stash"], None,
+                     expected_exit_codes=(1,)) is None:
+        return None
+    return _count(target, ["rev-list", "--walk-reflogs", "--count", "refs/stash"])
+
+
+def _local_only_work(target: Path, *, ahead: int | None = None) -> tuple[list[str], _WorkCounts]:
+    """Exclude commits reachable from HEAD only when the ahead/behind check already reports them."""
     notes = []
+    exclude_head = ahead is not None
     exclude = ["--not", "--remotes"] + (["HEAD"] if exclude_head else [])
     unpushed = _count(target, ["rev-list", "--count", "--branches", *exclude])
     if unpushed:
@@ -1200,23 +1214,14 @@ def _local_only_work(target: Path, exclude_head: bool) -> tuple[list[str], bool]
         ]
         where = "other branches" if exclude_head else "local branches"
         notes.append(f"{unpushed} unpushed commit(s) on {where}: {_branch_summary(names)}")
-    if _git_optional(target, ["rev-parse", "-q", "--verify", "refs/stash"], None,
-                     expected_exit_codes=(1,)) is not None:
-        stashes = _count(target, ["rev-list", "--walk-reflogs", "--count", "refs/stash"])
+    stashes = _stash_count(target)
+    if stashes is not None:
         notes.append("1 stash entry exists only on this PC" if stashes == 1
                      else f"{stashes} stash entries exist only on this PC")
-    return notes, bool(unpushed)
+    return notes, _WorkCounts(ahead, unpushed, stashes or 0)
 
 
-def _local_work_counts(target: Path, tracking_ref: str | None) -> dict[str, int]:
-    """Count work on this PC. The status report checks linked worktrees separately."""
-    unpushed = 0
-    other = ["rev-list", "--count", "--branches", "--not", "--remotes"]
-    # A skipped worktree may have an unborn HEAD. In that case all local branches are other branches.
-    if tracking_ref is not None or _oid(target, "HEAD", None, optional=True) is not None:
-        unpushed = _count(target, ["rev-list", "--count", "HEAD", "--not", tracking_ref or "--remotes"])
-        other.append("HEAD")
-
+def _changed_files(target: Path) -> int:
     status = _git_required(target, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None)
     paths = iter(status.split("\0"))
     changed = 0
@@ -1226,12 +1231,29 @@ def _local_work_counts(target: Path, tracking_ref: str | None) -> dict[str, int]
         changed += 1
         if "R" in entry[:2] or "C" in entry[:2]:
             next(paths, None)  # A rename or copy has a second path in the same entry.
+    return changed
 
+
+def _local_work_counts(target: Path, work: _WorkCounts | None = None, *, has_head: bool | None = None,
+                       changed: int | None = None) -> dict[str, int]:
+    """Complete the JSON counts, reusing the checks that determined the status."""
+    if work is not None and work.ahead is not None:
+        unpushed, other = work.ahead, work.branch_commits
+    else:
+        if has_head is None:
+            has_head = _oid(target, "HEAD", None, optional=True) is not None
+        unpushed = _count(target, ["rev-list", "--count", "HEAD", "--not", "--remotes"]) if has_head else 0
+        # The note covered all branches. Only for an unborn HEAD are all of them other branches.
+        if not has_head and work is not None:
+            other = work.branch_commits
+        else:
+            args = ["rev-list", "--count", "--branches", "--not", "--remotes"]
+            other = _count(target, args + (["HEAD"] if has_head else []))
     return {
         "unpushedCommits": unpushed,
-        "otherBranchCommits": _count(target, other),
-        "changedFiles": changed,
-        "stashes": len(_git_required(target, ["stash", "list", "--format=%H"], None).splitlines()),
+        "otherBranchCommits": other,
+        "changedFiles": changed if changed is not None else _changed_files(target),
+        "stashes": work.stashes if work is not None else (_stash_count(target) or 0),
         "dirtyWorktrees": 0,
     }
 
@@ -1249,9 +1271,11 @@ def _is_worktree_root(target: Path) -> bool:
     )
 
 
-def _branch_status(target: Path, head: str, tracking: str | None, missing: str) -> tuple[str, str, list[str]]:
+def _branch_status(target: Path, head: str, tracking: str | None,
+                   missing: str) -> tuple[str, str, list[str], _WorkCounts]:
     """Compare with the last fetch and include work on branches outside that comparison."""
     if tracking is None:
+        ahead = None
         state, detail = "ok", missing
     else:
         ahead, behind = _ref_counts(target, head, tracking, None)
@@ -1264,12 +1288,17 @@ def _branch_status(target: Path, head: str, tracking: str | None, missing: str) 
         else:
             state, detail = "ok", "up to date"
     # Without a tracking ref nothing compares HEAD, so its commits count here too.
-    notes, unpushed = _local_only_work(target, exclude_head=tracking is not None)
-    if unpushed and state in ("ok", "behind"):
+    notes, work = _local_only_work(target, ahead=ahead)
+    if work.branch_commits and state in ("ok", "behind"):
         if state == "ok" and tracking is not None:
             detail = "current branch up to date"
         state = "ahead"
-    return state, detail, notes
+    return state, detail, notes, work
+
+
+def _raw_head(target: Path) -> str | None:
+    """Read HEAD without requiring its commit object to exist. An unborn branch has no value."""
+    return _git_optional(target, ["rev-parse", "-q", "--verify", "HEAD"], None, expected_exit_codes=(1,))
 
 
 def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] | None]:
@@ -1280,7 +1309,7 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
         return "skip", "existing path is not a regular directory", None
     if _remote_identity(repo.url) is None:
         try:
-            counts = _local_work_counts(target, None) if _is_worktree_root(target) else None
+            counts = _local_work_counts(target) if _is_worktree_root(target) else None
         except ClonerError:
             counts = None
         return "skip", "configured remote URL is not safely identifiable", counts
@@ -1288,20 +1317,28 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
         snapshot = _snapshot(target, repo.url, None, repo.untracked)
     except _SkipUpdate as exc:
         detail = f"{exc}; batch will skip it"
+        if not _is_worktree_root(target):
+            return "skip", detail, None
+        try:
+            has_head = _oid(target, "HEAD", None, optional=True) is not None
+            # The snapshot skips a HEAD whose commit is gone like one that never had a commit.
+            if not has_head and _raw_head(target) is not None:
+                return "error", "HEAD names a commit that cannot be read", None
+        except ClonerError as error:
+            return "error", str(error), None
         counts = None
-        if _is_worktree_root(target):
-            try:
-                detail = "; ".join([detail, *_local_only_work(target, exclude_head=False)[0]])
-                counts = _local_work_counts(target, None)
-            except ClonerError:
-                pass  # The extra report is best effort; the SKIP reason stands.
+        try:
+            notes, work = _local_only_work(target)
+            detail = "; ".join([detail, *notes])
+            counts = _local_work_counts(target, work, has_head=has_head)
+        except ClonerError:
+            pass  # The extra report is best effort; the SKIP reason stands.
         return "skip", detail, counts
     except ClonerError as exc:
         return "error", str(exc), None
     try:
         tracking = _oid(target, snapshot.upstream.tracking_ref, None, optional=True)
-        state, detail, notes = _branch_status(target, snapshot.head_oid, tracking, "no remote-tracking ref yet")
-        counts = _local_work_counts(target, snapshot.upstream.tracking_ref if tracking is not None else None)
+        state, detail, notes, work = _branch_status(target, snapshot.head_oid, tracking, "no remote-tracking ref yet")
         if repo.untracked and _git_required(
                 target, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"],
                 None):
@@ -1319,34 +1356,42 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
     if notes:
         state = "warn" if state == "ok" else state
         detail = "; ".join([detail, *notes])
+    try:
+        counts = _local_work_counts(target, work, has_head=True)
+    except ClonerError:
+        counts = None  # Only the supplemental JSON counts are unavailable.
     return state, detail + behind, counts
 
 
 def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
     """Inspect the worktree and its own upstream without consulting configured remotes."""
-    tracking = None
+    root_checked = False
+    has_head = None
+    changed = None
     try:
         try:
             branch_ref = _current_branch(target, None)
+            root_checked = True
             # An unborn branch has a symbolic HEAD but no commit to compare.
-            head = _git(target, ["rev-parse", "-q", "--verify", "HEAD"], read_only=True, check=False)
-            if head.returncode:
+            head = _raw_head(target)
+            has_head = head is not None
+            if head is None:
                 raise _SkipUpdate("HEAD is detached or unborn")
             _progress_marker_paths(target, None)
-            if _git_required(target, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None):
+            changed = _changed_files(target)
+            if changed:
                 raise _SkipUpdate("local changes; batch will skip it")
         except _SkipUpdate as exc:
             state, detail = "skip", str(exc)
-            notes, _ = _local_only_work(target, exclude_head=False)
+            notes, work = _local_only_work(target)
             behind = ""
         else:
             upstream = _git(target, ["rev-parse", "-q", "--verify", "@{upstream}"], read_only=True, check=False)
-            if upstream.returncode == 0:
-                tracking = _git_stdout(upstream).strip()
-            state, detail, notes = _branch_status(target, _git_stdout(head).strip(), tracking, "no upstream")
+            tracking = _git_stdout(upstream).strip() if upstream.returncode == 0 else None
+            state, detail, notes, work = _branch_status(target, head.strip(), tracking, "no upstream")
             behind = _behind_note(target, branch_ref)
-        counts = _local_work_counts(target, tracking)
-        linked, counts["dirtyWorktrees"] = _worktree_notes(target, set())
+        counts = _local_work_counts(target, work, has_head=has_head, changed=changed)
+        linked, counts["dirtyWorktrees"] = _worktree_notes(target, set(), root_checked=root_checked)
     except ClonerError as exc:
         return "error", str(exc), None
     if notes or linked:
@@ -1435,7 +1480,7 @@ def _unconfigured_work(target: Path) -> list[str]:
         notes = []
         if _git_required(target, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], None):
             notes.append("uncommitted changes")
-        return notes + _local_only_work(target, exclude_head=False)[0]
+        return notes + _local_only_work(target)[0]
     except ClonerError:
         return []
 
@@ -1455,9 +1500,9 @@ def _real_key(path: Path) -> str:
     return _normalize_path(os.path.realpath(path))
 
 
-def _worktree_notes(target: Path, known: set[str]) -> tuple[list[str], int]:
+def _worktree_notes(target: Path, known: set[str], *, root_checked: bool = False) -> tuple[list[str], int]:
     """Record target's linked worktrees in known; note those with uncommitted changes, which exist only here."""
-    if not _is_worktree_root(target):
+    if not root_checked and not _is_worktree_root(target):
         return [], 0
     dirty = []
     for worktree in _linked_worktrees(target):
@@ -1680,6 +1725,9 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
         counts[state] += 1
         entries.append(_status_entry(state, name, detail, target, local_work, json_out))
 
+    def inspection_error(exc):
+        return "error", str(exc), None
+
     # Even read-only Git commands can fetch missing objects in a partial clone.
     env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
     token = _git_process_runner.set(partial(subprocess.run, env=env, stdin=subprocess.DEVNULL))
@@ -1687,12 +1735,16 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
         tasks = list(targets()) if jobs > 1 else targets()
         if jobs > 1 and len(tasks) > 1:
             args = ((target,) for _, target in tasks)
-            results = _parallel_status(jobs, _inspect_offline, args, lambda exc: ("error", str(exc), None))
+            results = _parallel_status(jobs, _inspect_offline, args, inspection_error)
             for (name, target), result in zip(tasks, results, strict=True):
                 emit(name, target, result)
         else:
             for name, target in tasks:
-                emit(name, target, _inspect_offline(target))
+                try:
+                    result = _inspect_offline(target)
+                except Exception as exc:
+                    result = inspection_error(exc)
+                emit(name, target, result)
     finally:
         _git_process_runner.reset(token)
     return _finish_status(counts, entries, root, json_out, offline=True)
@@ -1747,7 +1799,9 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
                 note = _fetch_tracking(repo, target) if fetch else None
             state, detail, local_work = _inspect(repo, target)
             if state not in ("missing", "error"):
-                notes, dirty = _worktree_notes(target, worktrees)
+                # A completed snapshot or counts for a skipped repository already verified the root.
+                root_checked = state != "skip" or local_work is not None
+                notes, dirty = _worktree_notes(target, worktrees, root_checked=root_checked)
                 if local_work is not None:
                     local_work["dirtyWorktrees"] = dirty
                 for extra_note in notes:
