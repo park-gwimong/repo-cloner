@@ -247,7 +247,8 @@ class GitProcessTests(GitTestCase):
         self.git("worktree", "add", str(linked))
         (linked / "draft").touch()
         entry = self.status("warn")
-        self.assertIn(f"uncommitted changes in 1 linked worktree(s): {linked}", entry["detail"])
+        # Git reports the resolved path; the temporary folder can be a link or a short Windows name.
+        self.assertIn(f"uncommitted changes in 1 linked worktree(s): {linked.resolve()}", entry["detail"])
         self.assertEqual(entry["localWork"]["dirtyWorktrees"], 1)
         self.assertEqual(entry["localWork"]["changedFiles"], 0)
 
