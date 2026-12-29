@@ -1,6 +1,6 @@
 """Print the CHANGELOG.md section of one version, for use as GitHub Release notes.
 
-Usage: python changelog_section.py v0.9.0 [CHANGELOG.md]
+Usage: python changelog_section.py v0.9.1 [CHANGELOG.md]
 Exits with 1 when the version has no section or the section is empty.
 """
 

@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+## [0.9.1] - 2026-12-29
+
 ### 변경
 
 - `--status --offline`에서 상태 설명과 `localWork` 집계에 같은 Git 조회 결과를 사용해 점검이 빨라졌습니다.

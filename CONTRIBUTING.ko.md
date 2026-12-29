@@ -58,8 +58,8 @@ CI는 린트(ruff)와, Python 3.10/3.13/3.14 및 Windows/Linux/macOS 조합의 �
 2. main에 병합한 뒤 그 커밋에 태그를 만들고 push합니다.
 
 ```bash
-git tag -a v0.9.0 -m "v0.9.0"
-git push origin v0.9.0
+git tag -a v0.9.1 -m "v0.9.1"
+git push origin v0.9.1
 ```
 
 태그를 push하면 workflow 두 개가 실행됩니다. `tests`는 태그와 `__version__`이 같은지 검사하고, `release`는 CHANGELOG의 해당 버전 절을 본문으로 GitHub Release를 만듭니다.
@@ -72,7 +72,7 @@ PyPI 패키지 이름은 `project-repo-cloner`입니다(`repo-cloner`는 다른 
 
 1. PyPI에서 이 저장소를 trusted publisher로 등록합니다(workflow `publish.yml`, environment `pypi`). 프로젝트가 아직 없으면 "pending publisher"로 등록합니다.
 2. GitHub 저장소 설정에 environment `pypi`를 만듭니다(필요하면 승인자 지정).
-3. 태그를 push한 뒤 Actions의 `publish`를 실행하고 태그(예: `v0.9.0`)를 입력합니다. 태그와 `__version__` 확인, 전체 테스트, 빌드, `twine check` 후 업로드합니다.
+3. 태그를 push한 뒤 Actions의 `publish`를 실행하고 태그(예: `v0.9.1`)를 입력합니다. 태그와 `__version__` 확인, 전체 테스트, 빌드, `twine check` 후 업로드합니다.
 
 로컬 확인: `python -m pip install build twine && python -m build && python -m twine check dist/*`
 

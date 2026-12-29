@@ -68,8 +68,8 @@ The version lives in one place: `__version__` in `repo_cloner/_version.py`. pypr
 2. Merge to main, then tag that commit and push the tag.
 
 ```bash
-git tag -a v0.9.0 -m "v0.9.0"
-git push origin v0.9.0
+git tag -a v0.9.1 -m "v0.9.1"
+git push origin v0.9.1
 ```
 
 Pushing the tag runs two workflows: `tests` checks that the tag equals `__version__`, and `release` creates the GitHub Release with that version's CHANGELOG section as its notes. Users install a tag with the pipx command in the README, so update the tag shown there.
@@ -81,7 +81,7 @@ The `publish` workflow only runs by hand, so nothing is uploaded before these st
 
 1. On PyPI, register this repository as a trusted publisher (workflow `publish.yml`, environment `pypi`). If the project does not exist yet, register it as a pending publisher.
 2. In the GitHub repository settings, create the environment `pypi` (add required reviewers if you want).
-3. After pushing the tag, run `publish` under Actions and enter the tag (for example `v0.9.0`). It checks the tag against `__version__`, runs the tests, builds, runs `twine check` and uploads.
+3. After pushing the tag, run `publish` under Actions and enter the tag (for example `v0.9.1`). It checks the tag against `__version__`, runs the tests, builds, runs `twine check` and uploads.
 
 Local check: `python -m pip install build twine && python -m build && python -m twine check dist/*`
 

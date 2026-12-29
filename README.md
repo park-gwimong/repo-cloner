@@ -74,7 +74,7 @@ repo-cloner --help
 To install the same version on several machines without cloning, use [pipx](https://pipx.pypa.io/) with a release tag:
 
 ```bash
-pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.0"
+pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.1"
 repo-cloner --version
 ```
 
