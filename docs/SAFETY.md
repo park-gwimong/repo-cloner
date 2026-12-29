@@ -15,7 +15,8 @@ upstream을 갱신합니다. 별도 `--update` 옵션은 없습니다. 실행 �
   해석되어야 합니다. 설정에 없는 목적지를 임의로 만들지 않으며 custom tracking
   경로도 안전한 단일 매핑이면 사용할 수 있습니다. detached/unborn HEAD, local
   upstream, 복수/누락/기호식 매핑, 진행 중 merge/rebase/cherry-pick/revert/bisect,
-  index 잠금은 건너뜁니다.
+  index 잠금은 건너뜁니다. `HEAD`가 가리키는 커밋을 읽을 수 없으면 손상된 저장소이므로
+  건너뛰지 않고 `failed`로 끝내며, fetch도 하지 않습니다.
 - 현재 upstream 원격의 fetch URL 하나가 API가 반환한 clone URL과 **엄격히 같은
   형식과 주소**여야 합니다. HTTPS끼리, `ssh://`끼리, SCP형(`git@host:path`)끼리만
   비교합니다. ASCII host 대소문자와 HTTPS 443/SSH 22의 생략만 정규화하며,
@@ -66,7 +67,7 @@ fast-forward합니다. symbolic ref는 건너뛰고, `git update-ref --no-deref`
 
 `--dry-run`은 API 목록 조회와 기존 저장소의 로컬 상태 읽기만 수행합니다. fetch, 임시 디렉터리 생성, clone,
 저장소 변경은 하지 않습니다. 기존 저장소는 Git 읽기 전용 명령으로 위 조건을 검사해 건너뛸 사유가 있으면 `skipped`,
-없으면 `planned`입니다(Git이 없으면 검사 없이 `planned`). 없는 clone 대상은 `planned`, 파일/심볼릭 링크/junction 같은
+없으면 `planned`입니다(Git이 없으면 검사 없이 `planned`). `HEAD`의 커밋을 읽을 수 없으면 실제 실행처럼 `failed`입니다. 없는 clone 대상은 `planned`, 파일/심볼릭 링크/junction 같은
 명백한 비대상은 `skipped`입니다.
 
 마지막에 저장소당 한 번씩 다음 여섯 개 집계를 표시합니다.

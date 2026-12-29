@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import stat
 import subprocess
 import threading
 import unittest
@@ -67,13 +66,7 @@ class GitTestCase(unittest.TestCase):
         return patch.object(app, "_run_git_process", side_effect=run)
 
     def lose_head_commit(self):
-        # Remove only a new loose object: the clone may share older objects with the remote.
-        self.fixture.git(self.target, "commit", "--allow-empty", "-m", "local only")
-        oid = self.fixture.git(self.target, "rev-parse", "HEAD").stdout.strip()
-        obj = self.target / ".git" / "objects" / oid[:2] / oid[2:]
-        obj.chmod(stat.S_IREAD | stat.S_IWRITE)
-        obj.unlink()
-        return oid
+        return self.fixture.lose_head_commit(self.target)
 
     def create_unreadable_heads(self):
         oid = self.lose_head_commit()
@@ -327,6 +320,31 @@ class StatusTests(GitTestCase):
         self.assertEqual(code, 1)
         self.assertEqual((entry["state"], entry["detail"]), ("error", "HEAD names a commit that cannot be read"))
         self.assertNotIn("localWork", entry)
+
+    def test_fetch_does_not_add_a_note_to_an_unreadable_head(self):
+        self.lose_head_commit()
+        code, output = self.fetch_status(fetchAll=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.line(output, "target"),
+                         f"ERROR    team/target | HEAD names a commit that cannot be read | {self.target}")
+        self.assertFalse((self.target / ".git" / "FETCH_HEAD").exists())
+
+    def test_inspection_exception_is_an_error_for_that_repository(self):
+        for name in ("_inspect", "_worktree_notes"):
+            real = getattr(app, name)
+
+            def failing(*args, _real=real, **kwargs):
+                if self.target in args:
+                    raise RuntimeError("cannot inspect target")
+                return _real(*args, **kwargs)
+
+            with self.subTest(function=name), patch.object(app, name, side_effect=failing):
+                code, entries = self.json_report("new-one")
+                self.assertEqual(code, 1)
+                self.assertEqual([(entry["name"], entry["state"]) for entry in entries],
+                                 [("team/target", "error"), ("team/new-one", "missing")])
+                self.assertEqual(entries[0]["detail"], "cannot inspect target")
+                self.assertNotIn("localWork", entries[0])
 
     def test_unborn_head_is_skipped_unless_the_head_check_fails(self):
         self.fixture.git(self.target, "switch", "--orphan", "unborn")
@@ -756,13 +774,19 @@ class StatusTests(GitTestCase):
         self.assertEqual([entry["name"] for entry in entries], ["team/target", "team/zulu", "team/alpha"])
         self.assertIsNone(app._unattended.get())
 
+    def test_fetch_exception_becomes_warn_for_that_repository(self):
+        self.check_fetch_exception(jobs=1)
+
     def test_parallel_fetch_exception_becomes_warn_for_that_repository(self):
+        self.check_fetch_exception(jobs=3)
+
+    def check_fetch_exception(self, jobs):
         def failing(repo, target):
             if repo.name == "zulu":
                 raise OSError("cannot fetch zulu")
 
         with patch.object(app, "_fetch_tracking", side_effect=failing):
-            code, entries = self.fetch_three(jobs=3)
+            code, entries = self.fetch_three(jobs=jobs)
         self.assertEqual(code, 1)
         self.assertEqual([(entry["name"], entry["state"]) for entry in entries],
                          [("team/target", "ok"), ("team/zulu", "warn"), ("team/alpha", "ok")])
@@ -1236,6 +1260,14 @@ class OfflineStatusTests(GitTestCase):
             with self.subTest(name=entry["name"]):
                 self.assertEqual(entry["state"], "error")
                 self.assertNotIn("localWork", entry)
+
+    def test_offline_unreadable_detached_head_is_an_error(self):
+        self.fixture.git(self.target, "switch", "--detach")
+        self.lose_head_commit()
+        code, doc = self.report()
+        self.assertEqual(code, 1)
+        entry, = doc["entries"]
+        self.assertEqual((entry["state"], entry["detail"]), ("error", "HEAD names a commit that cannot be read"))
 
     def test_offline_failed_head_check_is_an_error(self):
         for code, stderr in ((128, ""), (1, "permission denied")):

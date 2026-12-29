@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -94,9 +95,9 @@ class ProviderTests(unittest.TestCase):
                 api.get(url)
 
     def test_missing_token(self):
-        with patch.dict("os.environ", {}, clear=True):
-            with self.assertRaises(app.ClonerError):
-                app.Api("https://example.com", {"token": ""})
+        # The environment stays: without SYSTEMROOT the first use of OpenSSL in a Windows process fails.
+        with self.assertRaises(app.ClonerError):
+            app.Api("https://example.com", {"token": ""})
 
 
 class RemoteIdentityTests(unittest.TestCase):
@@ -292,6 +293,15 @@ class GitFixture:
 
     def remote_head(self) -> str:
         return self.git(self.writer, "rev-parse", "HEAD").stdout.strip()
+
+    def lose_head_commit(self, clone: Path) -> str:
+        # Remove only a new loose object: the clone may share older objects with the remote.
+        self.git(clone, "commit", "--allow-empty", "-m", "local only")
+        oid = self.git(clone, "rev-parse", "HEAD").stdout.strip()
+        obj = clone / ".git" / "objects" / oid[:2] / oid[2:]
+        obj.chmod(stat.S_IREAD | stat.S_IWRITE)
+        obj.unlink()
+        return oid
 
 
 class ExistingUpdateTests(unittest.TestCase):
@@ -1443,6 +1453,40 @@ class ExistingUpdateTests(unittest.TestCase):
     def test_detached_head_is_skipped(self):
         self.fixture.git(self.fixture.target, "checkout", "--detach", "HEAD")
         self.assertEqual(self.update(), "skipped")
+
+    def assert_unreadable_head_fails(self):
+        self.fixture.lose_head_commit(self.fixture.target)
+        repo = replace(self.repo(), fetch_all=True)
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), \
+                    patch.object(app, "_remote_identity", side_effect=self.local_identity), \
+                    self.assertRaisesRegex(app.ClonerError, "^HEAD names a commit that cannot be read$"):
+                app.clone(repo, self.fixture.root, dry_run)
+        self.assertFalse((self.fixture.target / ".git" / "FETCH_HEAD").exists())
+
+    def test_unreadable_head_commit_fails(self):
+        self.assert_unreadable_head_fails()
+
+    def test_unreadable_detached_head_commit_fails(self):
+        self.fixture.git(self.fixture.target, "switch", "--detach")
+        self.assert_unreadable_head_fails()
+
+    def test_batch_with_an_unreadable_head_exits_1_and_continues(self):
+        self.fixture.lose_head_commit(self.fixture.target)
+        source = self.fixture.root.name
+        config = self.fixture.root / "batch.json"
+        for jobs, copy in ((1, "cloned"), (2, "unchanged")):
+            config.write_text(json.dumps({"destination": str(self.fixture.root.parent), "jobs": jobs, "sources": [{
+                "name": source, "provider": "git",
+                "repositories": [{"name": name, "url": str(self.fixture.remote)} for name in ("target", "copy")],
+            }]}), encoding="utf-8")
+            self.output.truncate(0)
+            with self.subTest(jobs=jobs), patch.object(app, "_remote_identity", side_effect=self.local_identity):
+                self.assertEqual(app.run(config), 1)
+                output = self.output.getvalue()
+                self.assertIn(f"FAIL  {source}/target | HEAD names a commit that cannot be read | ", output)
+                self.assertIn("skipped=0 planned=0 failed=1", output)
+                self.assertIn(f"{copy}=1", output)
 
     def test_non_git_directory_is_skipped_without_git_or_temp(self):
         target = self.fixture.root / "empty"

@@ -25,7 +25,8 @@ python repo_cloner.py --status --config batch.json
 | `ERROR` | Git 검사 실패 |
 
 첫 커밋이 없는 브랜치는 `SKIP`입니다. `HEAD`가 가리키는 커밋을 읽을 수 없으면 `ERROR`입니다.
-예를 들어 커밋 객체가 사라지면 일반 `--status`에서 `HEAD names a commit that cannot be read`로 표시합니다.
+예를 들어 커밋 객체가 사라지면 `HEAD names a commit that cannot be read`로 표시합니다. batch는 이런 저장소를 `failed`로 처리합니다.
+한 저장소를 점검하다 오류가 발생해도 그 저장소만 `ERROR`로 표시하고 나머지를 계속 점검합니다.
 
 모든 항목이 `OK`이고 목록 조회 실패가 없으면 종료 코드 0입니다. 텍스트 출력의 마지막 줄은
 `--offline`일 때 `In sync locally.`, 그 외에는 `In sync with the configuration.`입니다.

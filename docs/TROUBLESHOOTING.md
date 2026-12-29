@@ -89,6 +89,7 @@ Admin이나 Write를 선택해도 Read가 자동으로 포함되지 않습니다
 | `Another repo-cloner run is using ...` | 같은 저장 경로에서 다른 실행이 진행 중. 끝난 뒤 다시 실행. 예약 실행이 자주 겹치면 실행 간격을 늘림 |
 | `Top-level check skipped: a listing failed ...` | 조회 실패 원인(인증·네트워크)을 해결한 뒤 다시 실행하면 최상위 검사도 수행 |
 | `PARTIAL` | 실패한 clone이 남긴 `.clone-*` 임시 폴더. 내용 확인 후 삭제하고 다시 실행 |
+| `HEAD names a commit that cannot be read` (`ERROR`, batch는 `FAIL`) | 저장소가 손상되어 현재 커밋을 읽을 수 없음. 해당 폴더에서 `git fsck`로 확인. 작업 파일과 push하지 않은 작업(다른 브랜치·stash)을 먼저 백업한 뒤 다른 폴더에 다시 clone. 이 도구는 손상된 저장소를 고치거나 지우지 않음 |
 | `ERROR` | 표시된 Git 오류 확인. `git status`가 해당 폴더에서 정상 동작하는지 확인 |
 
 `--status`는 fetch하지 않으므로 BEHIND·AHEAD는 마지막 fetch 기준입니다. 최신 원격과 비교하려면 먼저 batch를 실행하세요.

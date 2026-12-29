@@ -77,6 +77,13 @@ class _SkipUpdate(Exception):
     """An existing repository cannot be updated without risking local state."""
 
 
+class _UnreadableHead(ClonerError):
+    """HEAD names a commit that Git cannot read: the repository is damaged, not merely unborn."""
+
+    def __init__(self):
+        super().__init__("HEAD names a commit that cannot be read")
+
+
 @dataclass(frozen=True)
 class _Upstream:
     remote: str
@@ -360,6 +367,19 @@ def _oid(target: Path, ref: str, hooks_path: Path, *, optional: bool = False) ->
     return value.lower()
 
 
+def _raw_head(target: Path, hooks_path: Path | None) -> str | None:
+    """Read HEAD without requiring its commit object to exist. An unborn branch has no value."""
+    return _git_optional(target, ["rev-parse", "-q", "--verify", "HEAD"], hooks_path, expected_exit_codes=(1,))
+
+
+def _head_oid(target: Path, hooks_path: Path | None) -> str | None:
+    """The commit of HEAD, or None on an unborn branch. A commit that cannot be read is an error."""
+    oid = _oid(target, "HEAD", hooks_path, optional=True)
+    if oid is None and _raw_head(target, hooks_path) is not None:
+        raise _UnreadableHead
+    return oid
+
+
 def _direct_ref_oid(target: Path, ref: str, hooks_path: Path) -> str | None:
     if _git_optional(
         target, ["symbolic-ref", "-q", ref], hooks_path, expected_exit_codes=(1,)
@@ -519,6 +539,7 @@ def _current_branch(target_abs: Path, hooks_path: Path | None) -> str:
         )
     )
     if branch_ref is None or not _safe_ref(branch_ref, _REF_RE):
+        _head_oid(target_abs, hooks_path)
         raise _SkipUpdate("HEAD is detached or unborn")
     return branch_ref
 
@@ -625,7 +646,7 @@ def _snapshot(target: Path, expected_url: str, hooks_path: Path,
               allow_untracked: bool = False) -> _UpdateSnapshot:
     target_abs = Path(os.path.abspath(os.fspath(target)))
     branch_ref = _current_branch(target_abs, hooks_path)
-    head_oid = _oid(target_abs, "HEAD", hooks_path, optional=True)
+    head_oid = _head_oid(target_abs, hooks_path)
     if head_oid is None:
         raise _SkipUpdate("HEAD has no commit")
     _progress_marker_paths(target_abs, hooks_path)
@@ -999,6 +1020,7 @@ def _update_blocker(repo: Repository, target: Path) -> tuple[bool, str | None]:
 
     Read-only and without a fetch, so it shows what is known before execution.
     checked is False when Git is unavailable or the repository cannot be read.
+    A HEAD without its commit is raised: execution is certain to fail on it.
     """
     if _remote_identity(repo.url) is None:
         return True, "configured remote URL is not safely identifiable"
@@ -1011,6 +1033,8 @@ def _update_blocker(repo: Repository, target: Path) -> tuple[bool, str | None]:
             return True, "local branch is ahead of or diverged from upstream (as of the last fetch)"
     except _SkipUpdate as exc:
         return True, str(exc)
+    except _UnreadableHead:
+        raise
     except ClonerError:
         return False, None
     return True, None
@@ -1296,11 +1320,6 @@ def _branch_status(target: Path, head: str, tracking: str | None,
     return state, detail, notes, work
 
 
-def _raw_head(target: Path) -> str | None:
-    """Read HEAD without requiring its commit object to exist. An unborn branch has no value."""
-    return _git_optional(target, ["rev-parse", "-q", "--verify", "HEAD"], None, expected_exit_codes=(1,))
-
-
 def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] | None]:
     """Read-only local state of one target; uses the same checks as update."""
     if not (target.exists() or target.is_symlink() or _is_reparse_point(target)):
@@ -1321,9 +1340,6 @@ def _inspect(repo: Repository, target: Path) -> tuple[str, str, dict[str, int] |
             return "skip", detail, None
         try:
             has_head = _oid(target, "HEAD", None, optional=True) is not None
-            # The snapshot skips a HEAD whose commit is gone like one that never had a commit.
-            if not has_head and _raw_head(target) is not None:
-                return "error", "HEAD names a commit that cannot be read", None
         except ClonerError as error:
             return "error", str(error), None
         counts = None
@@ -1373,7 +1389,7 @@ def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
             branch_ref = _current_branch(target, None)
             root_checked = True
             # An unborn branch has a symbolic HEAD but no commit to compare.
-            head = _raw_head(target)
+            head = _raw_head(target, None)
             has_head = head is not None
             if head is None:
                 raise _SkipUpdate("HEAD is detached or unborn")
@@ -1403,6 +1419,15 @@ def _inspect_offline(target: Path) -> tuple[str, str, dict[str, int] | None]:
 _FETCH_FAILURE_NOTE = "fetch failed ({}); comparison uses the last fetch"
 
 
+def _fetch_exception_note(exc: Exception) -> str:
+    return _FETCH_FAILURE_NOTE.format(type(exc).__name__)
+
+
+def _inspection_error(exc: Exception) -> tuple[str, str, None]:
+    """The result for a repository whose inspection failed unexpectedly; the others are still reported."""
+    return "error", str(exc), None
+
+
 def _fetch_tracking(repo: Repository, target: Path) -> str | None:
     """Refresh the upstream tracking ref exactly as update does, leaving the worktree alone.
 
@@ -1416,7 +1441,7 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
     try:
         temporary, hooks_path = _prepare_hooks(target)
     except (OSError, ClonerError) as exc:
-        return _FETCH_FAILURE_NOTE.format(type(exc).__name__)
+        return _fetch_exception_note(exc)
     note: str | None = None
     try:
         try:
@@ -1433,6 +1458,8 @@ def _fetch_tracking(repo: Repository, target: Path) -> str | None:
             _publish_tracking(target, initial.upstream.tracking_ref, old_tracking_oid, fetched_oid, hooks_path)
         except _SkipUpdate:
             pass
+        except _UnreadableHead:
+            return None  # Nothing was fetched; the status line reports the damaged repository.
         except ClonerError as exc:
             note = _FETCH_FAILURE_NOTE.format(exc)
         try:
@@ -1725,9 +1752,6 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
         counts[state] += 1
         entries.append(_status_entry(state, name, detail, target, local_work, json_out))
 
-    def inspection_error(exc):
-        return "error", str(exc), None
-
     # Even read-only Git commands can fetch missing objects in a partial clone.
     env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
     token = _git_process_runner.set(partial(subprocess.run, env=env, stdin=subprocess.DEVNULL))
@@ -1735,7 +1759,7 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
         tasks = list(targets()) if jobs > 1 else targets()
         if jobs > 1 and len(tasks) > 1:
             args = ((target,) for _, target in tasks)
-            results = _parallel_status(jobs, _inspect_offline, args, inspection_error)
+            results = _parallel_status(jobs, _inspect_offline, args, _inspection_error)
             for (name, target), result in zip(tasks, results, strict=True):
                 emit(name, target, result)
         else:
@@ -1743,7 +1767,7 @@ def _offline_report(folders: list[tuple[Path, str]], root: Path, json_out, jobs:
                 try:
                     result = _inspect_offline(target)
                 except Exception as exc:
-                    result = inspection_error(exc)
+                    result = _inspection_error(exc)
                 emit(name, target, result)
     finally:
         _git_process_runner.reset(token)
@@ -1789,24 +1813,29 @@ def _status_report(tasks: list, listing_failed: int, root: Path | None = None,
         fetch_notes = None
         if parallel_fetch:
             args = ((repo, parent / repo.name) for repo, parent, _ in tasks)
-            fetch_notes = list(_parallel_status(
-                jobs, _fetch_tracking, args, lambda exc: _FETCH_FAILURE_NOTE.format(type(exc).__name__)))
+            fetch_notes = list(_parallel_status(jobs, _fetch_tracking, args, _fetch_exception_note))
         for index, (repo, parent, label) in enumerate(tasks):
             target = parent / repo.name
             if fetch_notes is not None:
                 note = fetch_notes[index]
             else:
-                note = _fetch_tracking(repo, target) if fetch else None
-            state, detail, local_work = _inspect(repo, target)
-            if state not in ("missing", "error"):
-                # A completed snapshot or counts for a skipped repository already verified the root.
-                root_checked = state != "skip" or local_work is not None
-                notes, dirty = _worktree_notes(target, worktrees, root_checked=root_checked)
-                if local_work is not None:
-                    local_work["dirtyWorktrees"] = dirty
-                for extra_note in notes:
-                    state = "warn" if state == "ok" else state
-                    detail = f"{detail}; {extra_note}"
+                try:
+                    note = _fetch_tracking(repo, target) if fetch else None
+                except Exception as exc:
+                    note = _fetch_exception_note(exc)
+            try:
+                state, detail, local_work = _inspect(repo, target)
+                if state not in ("missing", "error"):
+                    # A completed snapshot or counts for a skipped repository already verified the root.
+                    root_checked = state != "skip" or local_work is not None
+                    notes, dirty = _worktree_notes(target, worktrees, root_checked=root_checked)
+                    if local_work is not None:
+                        local_work["dirtyWorktrees"] = dirty
+                    for extra_note in notes:
+                        state = "warn" if state == "ok" else state
+                        detail = f"{detail}; {extra_note}"
+            except Exception as exc:
+                state, detail, local_work = _inspection_error(exc)
             if note:
                 state = "warn" if state == "ok" else state
                 detail = f"{detail}; {note}"

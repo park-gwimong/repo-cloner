@@ -76,6 +76,7 @@ GitHub 개인 계정은 [github-user 예제](../examples/batch.github-user.json)
 `--dry-run`은 폴더를 만들거나 저장소를 바꾸지 않고 fetch도 하지 않습니다. API source는 조회를 위해 네트워크와 인증이 필요합니다.
 기존 저장소는 로컬 상태만 읽어 실행 때 건너뛸 사유가 있으면 `SKIP`과 사유를 표시하고 `skipped`로 집계합니다
 (로컬 변경, 원격 URL 불일치, detached HEAD, 마지막 fetch 기준으로 push 안 한 커밋 등). Git이 설치되어 있지 않으면 이 검사를 생략합니다.
+`HEAD`가 가리키는 커밋을 읽을 수 없는 저장소는 실제 실행과 dry-run 모두 `failed`로 집계합니다.
 `UPDATE?`는 로컬 검사를 통과한 갱신 후보라는 뜻입니다. 원격의 새 커밋과 Git 인증은 실제 실행에서 확인하므로 dry-run 성공이 갱신 성공을 보장하지는 않습니다.
 
 ## 프로젝트별 저장 경로
