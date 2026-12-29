@@ -24,7 +24,12 @@ python repo_cloner.py --status --config batch.json
 | `PARTIAL` | 실패한 clone이 남긴 `.clone-*` 임시 폴더 |
 | `ERROR` | Git 검사 실패 |
 
-모든 항목이 `OK`이고 조회 실패가 없으면 종료 코드 0, 그 외에는 1입니다.
+첫 커밋이 없는 브랜치는 `SKIP`입니다. `HEAD`가 가리키는 커밋을 읽을 수 없으면 `ERROR`입니다.
+예를 들어 커밋 객체가 사라지면 일반 `--status`에서 `HEAD names a commit that cannot be read`로 표시합니다.
+
+모든 항목이 `OK`이고 목록 조회 실패가 없으면 종료 코드 0입니다. 텍스트 출력의 마지막 줄은
+`--offline`일 때 `In sync locally.`, 그 외에는 `In sync with the configuration.`입니다.
+`OK`가 아닌 항목이 있거나 목록 조회에 실패하면 종료 코드 1이며, 마지막 줄은 `Needs attention: see entries other than OK.`입니다.
 
 현재 브랜치 외에 각자의 upstream보다 뒤처진 로컬 브랜치가 있으면 `5 other branch(es) behind upstream: a, b, c, +2 more`처럼
 이름을 세 개까지 표시하고 나머지는 개수로 나타냅니다. `fetchAll` 설정과 관계없이 `--offline`에서도 표시하며, `SKIP`에는 붙이지 않습니다.
@@ -85,7 +90,14 @@ python repo_cloner.py --status --json --config batch.json > status.json
 문서에는 형식 버전 `version`(현재 1), 저장 경로 `destination`, `offline`, `inSync`, `fetched`, `listingFailed`, `topLevelChecked`, 상태별 개수 `summary`, 항목 목록 `entries`(`state`, `name`, `detail`, `path`, EXTRA 폴더의 `inside`, 같은 역사의 설정 저장소 `sameHistoryAs`)가 들어 있습니다.
 종료 코드는 `--json`이 없을 때와 같습니다.
 
-설정에 있는 저장소를 점검하면 `entries`의 해당 항목에 `localWork`가 들어갑니다. 로컬 변경으로 `SKIP`된 저장소에도 표시하며, `MISSING`·`ERROR`·`EXTRA`·`PARTIAL` 항목에는 표시하지 않습니다.
+설정에 있는 저장소의 로컬 작업을 집계하면 `entries`의 해당 항목에 `localWork`가 들어갑니다. 로컬 변경으로 `SKIP`된 저장소도 포함합니다.
+다음 경우에는 `localWork`를 생략합니다.
+
+- `MISSING`·`ERROR`·`EXTRA`·`PARTIAL` 항목
+- `SKIP` 항목 중 대상 경로가 일반 디렉터리가 아니거나 자체 작업 트리의 루트가 아닌 경우
+- 상태를 판정한 뒤 추가 집계를 완료하지 못한 경우(상태와 관계없이 생략)
+
+`localWork`가 없으면 로컬 작업의 수를 확인하지 못한 것입니다. 각 값을 0으로 간주하지 마세요.
 
 | `localWork` 필드 | 의미 |
 | --- | --- |
