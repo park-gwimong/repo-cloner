@@ -8,6 +8,8 @@
 ### 변경
 
 - `HEAD`가 가리키는 커밋을 읽을 수 없는 저장소를 batch가 `skipped` 대신 `failed`로 처리합니다. 이런 저장소가 있으면 종료 코드가 0에서 1로 바뀌며, `--dry-run`에서도 같습니다. 이 저장소에는 `fetchAll`의 추가 fetch도 실행하지 않습니다. 나머지 저장소는 계속 처리합니다. 첫 커밋이 없는 브랜치와 정상적인 detached HEAD는 계속 건너뜁니다.
+- 저장소마다 실행하는 Git 명령 수를 줄여, 프로세스 시작이 느린 Windows에서 특히 빨라집니다. 검사 항목, 상태, 종료 코드는 그대로입니다. 변경할 것이 없는 저장소 하나를 기준으로 `--dry-run` 32 → 5개, batch 55 → 19개, `--status` 21 → 6개, `--status --fetch` 59 → 19개, `--status --offline` 12 → 3개입니다.
+- `--status --offline`도 `HEAD`가 가리키는 커밋을 읽을 수 없는 `ERROR`의 사유를 `HEAD names a commit that cannot be read`로 표시합니다.
 
 ### 수정
 

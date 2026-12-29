@@ -13,6 +13,12 @@ from repo_cloner import core as app
 from test_repo_cloner import GitFixture
 
 
+LOCAL_REFS = ["for-each-ref",
+              "--format=%(objectname) %(objecttype) %(upstream:trackshort) %(upstream) %(refname)",
+              "refs/heads", "refs/stash", "refs/remotes"]
+CHANGED_FILES = ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+
+
 class GitTestCase(unittest.TestCase):
     def setUp(self):
         self.fixture = GitFixture()
@@ -46,12 +52,15 @@ class GitTestCase(unittest.TestCase):
 
     def assert_queries_once(self, commands):
         args = [cmd[cmd.index("--no-optional-locks") + 1:] for cmd in commands]
-        self.assertEqual(args.count(["rev-parse", "--show-toplevel"]), 1)
-        self.assertEqual(sum("--left-right" in cmd for cmd in args), 1)
+        self.assertEqual(sum("--show-toplevel" in cmd for cmd in args), 1)
+        self.assertEqual(sum("HEAD^{commit}" in cmd for cmd in args), 1)
+        # Equal tips and a pushed branch need no additional history walks.
+        self.assertFalse(any("--left-right" in cmd for cmd in args))
         self.assertFalse(any(cmd[:4] == ["rev-list", "--count", "HEAD", "--not"] for cmd in args))
-        self.assertEqual(args.count(["rev-list", "--count", "--branches", "--not", "--remotes", "HEAD"]), 1)
+        self.assertFalse(any("--branches" in cmd for cmd in args))
+        self.assertEqual([cmd for cmd in args if "refs/heads" in cmd], [LOCAL_REFS])
         self.assertEqual([cmd for cmd in args if "refs/stash" in cmd or cmd[0] == "stash"],
-                         [["rev-parse", "-q", "--verify", "refs/stash"]])
+                         [LOCAL_REFS])
 
     def fail_git(self, args, code=128, stderr=""):
         real = app._run_git_process
@@ -949,17 +958,21 @@ class StatusTests(GitTestCase):
                 self.assertEqual(code, int(untracked))
                 self.assertEqual(entry["state"], "warn" if untracked else "ok")
                 self.assertEqual(entry.pop("localWork")["changedFiles"], int(untracked))
-                with self.fail_git(["status", "--porcelain=v1", "-z", "--untracked-files=normal"]):
+                # Without untracked files the snapshot already proves zero, so fail the JSON step itself.
+                with self.fail_git(CHANGED_FILES) if untracked else patch.object(
+                        app, "_local_work_counts", side_effect=app.ClonerError("count failed")):
                     self.assertEqual(self.json_report(allowUntracked=untracked), (code, [entry]))
 
     def test_failed_status_note_queries_are_errors(self):
         for args, settings in (
-            (["rev-list", "--count", "--branches", "--not", "--remotes", "HEAD"], {}),
-            (["rev-parse", "-q", "--verify", "refs/stash"], {}),
+            (LOCAL_REFS, {}),
             (["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"],
              {"allowUntracked": True}),
             (["submodule", "status", "--recursive"], {"submodules": True}),
+            (["rev-list", "--count", "--branches", "--not", "--remotes", "HEAD"], {}),
         ):
+            if "--branches" in args:
+                self.commit_on_branch("feature")  # Force a history walk even though main is up to date.
             with self.subTest(args=args), self.fail_git(args):
                 code, (entry,) = self.json_report(**settings)
                 self.assertEqual(code, 1)
@@ -1271,7 +1284,8 @@ class OfflineStatusTests(GitTestCase):
 
     def test_offline_failed_head_check_is_an_error(self):
         for code, stderr in ((128, ""), (1, "permission denied")):
-            with self.subTest(code=code), self.fail_git(["rev-parse", "-q", "--verify", "HEAD"], code, stderr):
+            with self.subTest(code=code), self.fail_git(["HEAD^{commit}", "--symbolic-full-name", "HEAD"],
+                                                        code, stderr):
                 result, doc = self.report()
                 self.assertEqual(result, 1)
                 entry, = doc["entries"]
