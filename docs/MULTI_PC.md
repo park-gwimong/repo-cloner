@@ -48,7 +48,7 @@ dotfiles에는 **토큰 없는** batch 설정만 둡니다.
 1. dotfiles의 설치 단계에서 repo-cloner를 설치합니다.
 
    ```bash
-   python -m pip install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.1"
+   python -m pip install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.2"
    ```
 
    버전 태그를 지정하면 모든 PC가 같은 버전을 설치합니다.
