@@ -74,7 +74,7 @@ repo-cloner --help
 PC마다 저장소를 clone하지 않고 같은 버전을 설치하려면 [pipx](https://pipx.pypa.io/)에 릴리스 태그를 지정합니다.
 
 ```bash
-pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.1"
+pipx install "git+https://github.com/park-gwimong/repo-cloner.git@v0.9.2"
 repo-cloner --version
 # 새 버전으로 바꿀 때: 원하는 태그로 다시 설치
 pipx install --force "git+https://github.com/park-gwimong/repo-cloner.git@vX.Y.Z"
